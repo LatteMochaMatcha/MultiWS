@@ -760,6 +760,8 @@ button,label,summary,select,input{touch-action:manipulation}
 .scene-chip .flag-ico{width:12px;height:12px;margin-left:4px;vertical-align:-1px}
 .scene-chip.frozen:not([aria-pressed="true"]){color:var(--muted)}
 .prop-held{margin:0}
+/* 选中的道具设置里的「锁定」「冻结」：图标和字排在一行 */
+.prop-flags .btn{display:flex;align-items:center;justify-content:center;gap:6px}
 #askDialog p{margin:0 0 14px;font-size:14px;line-height:1.6}
 #figureName,.props-panel .prop-name{width:100%;font:inherit;font-size:14px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:7px 10px}
 #figureName:focus-visible,.props-panel .prop-name:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}

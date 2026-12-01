@@ -36,7 +36,7 @@ import { IMPORT_BATCH, type ImportEntry, bundleFiles, bundleModels, importStarts
 import type { ImportFiles } from '../props/importMesh';
 import { IMPORT_ACCEPT } from '../props/importShape';
 import { loadUserAsset, loadUserAssets, loadUserIndex, regroupUserAsset, removeUserAsset, watchUserAssets } from '../props/userStore';
-import { flagButton } from './flagIcons';
+import { type FlagKind, flagButton, flagIcon } from './flagIcons';
 import { GIZMO_MODES, type GizmoMode } from './gizmo';
 import { PropGizmo } from './propGizmo';
 import { importPropFile } from './propImport';
@@ -131,6 +131,10 @@ function button(label: string, title: string, onClick: () => void, className = '
   return btn;
 }
 
+/** 锁定、冻结开关的提示：清单上的小图标和选中那一件设置里的按钮共用 */
+const lockTip = (prop: SceneProp) => prop.frozen ? t('冻结的也锁定着：先解冻') : prop.locked ? t('解锁：又能挪它、转它') : t('锁定：位置、朝向、倾斜不能改，也不能被手拿着走，3D 视图里点不中它；尺寸、颜色照样能改');
+const freezeTip = (prop: SceneProp) => prop.frozen ? t('解冻：又能改它、删它') : t('冻结：哪一项都不能改，也删不掉，3D 视图里点不中它');
+
 export class PropsPanel {
   private readonly view = new PropsModel();
   private readonly gizmo: PropGizmo | null = null;
@@ -148,6 +152,9 @@ export class PropsPanel {
   private readonly colorField = el('div', 'field');
   /** 写实款才有的一节：刷成灰色；这台设备上还没下载时，下载的按钮 */
   private readonly realBox = el('div', 'field prop-real');
+  /** 选中那一件的「锁定」「冻结」：和清单上那一行的小图标是同一个开关 */
+  private readonly lockBtn = this.holdButton('lock', t('锁定'), 'locked');
+  private readonly freezeBtn = this.holdButton('freeze', t('冻结'), 'frozen');
   /** 锁定、冻结时说一声哪些改不了 */
   private readonly heldNote = el('p', 'note prop-held');
   /** 「在场景里拖动」那一行：挪不了的时候收起来 */
@@ -293,14 +300,16 @@ export class PropsPanel {
     this.moveBtns.push(dropBtn, levelBtn, this.turnBtn);
     this.editBtns.push(sizeBtn, delBtn);
     actions.append(dropBtn, levelBtn, this.turnBtn, sizeBtn, button(t('复制一份'), t('照选中的道具再做一个，放在它旁边'), () => this.copy()), delBtn, button(t('取消选择'), '', () => this.select(null)));
+    const holds = el('div', 'actions prop-flags');
+    holds.append(this.lockBtn, this.freezeBtn);
     this.heldNote.hidden = true;
-    this.body.append(nameField, this.heldNote, modeField, triples, this.realBox, colorField, this.actBox, this.linkBox, actions);
+    this.body.append(nameField, holds, this.heldNote, modeField, triples, this.realBox, colorField, this.actBox, this.linkBox, actions);
 
     const note = el(
       'p',
       'note',
       t(
-        '道具是给姿势当依托的：坐的、扶的、靠的、踩的。它归整个场景，不跟着哪个角色；「保存场景」会带上，「保存配置」不带。在 3D 视图里点一件道具就选中它，拖箭头挪、拖圆环转、拖方块改大小（按住 Shift 每 5 cm、每 15° 一档；键盘 W 移动、E 旋转、R 缩放，Delete 删除）。撤销、重做和角色的改动排在一起，照先后顺序来。',
+        '道具是给姿势当依托的：坐的、扶的、靠的、踩的。它归整个场景，不跟着哪个角色；「保存场景」会带上，「保存配置」不带。在 3D 视图里点一件道具就选中它（锁定、冻结的点不中，在清单里点名字选），拖箭头挪、拖圆环转、拖方块改大小（按住 Shift 每 5 cm、每 15° 一档；键盘 W 移动、E 旋转、R 缩放，Delete 删除）。撤销、重做和角色的改动排在一起，照先后顺序来。',
       ),
     );
     host.panel.append(addField, assetField, this.list, this.body, note);
@@ -515,7 +524,12 @@ export class PropsPanel {
    */
   click(ray: THREE.Raycaster, nearest: number): boolean {
     if (this.busy) return true;
-    const hit = this.view.hit(ray);
+    // 锁定、冻结的点不中：当它不在，这一下落到它后面的东西上（要选它在清单里点名字）
+    const props = this.host.read();
+    const hit = this.view.hit(ray, (id) => {
+      const prop = propOf(props, id);
+      return Boolean(prop && canMoveProp(prop));
+    });
     if (hit && hit.distance < nearest) {
       this.select(hit.id);
       this.host.reveal();
@@ -996,10 +1010,23 @@ export class PropsPanel {
     }
   }
 
-  /** 锁定、冻结了：哪几格、哪几个按钮改不了，变灰；上面一行字说一声 */
+  private holdButton(kind: FlagKind, label: string, flag: 'locked' | 'frozen'): HTMLButtonElement {
+    const btn = button('', '', () => {
+      if (this.selectedId) this.toggle(this.selectedId, flag);
+    });
+    btn.append(flagIcon(kind), el('span', '', label));
+    return btn;
+  }
+
+  /** 锁定、冻结了：哪几格、哪几个按钮改不了，变灰；两个开关是按下去的样子，下面一行字说一声 */
   private syncHeld(prop: SceneProp) {
     const fixed = !canMoveProp(prop);
     const frozen = Boolean(prop.frozen);
+    this.lockBtn.setAttribute('aria-pressed', String(fixed));
+    this.lockBtn.title = lockTip(prop);
+    this.lockBtn.disabled = frozen;
+    this.freezeBtn.setAttribute('aria-pressed', String(frozen));
+    this.freezeBtn.title = freezeTip(prop);
     this.modeField.hidden = fixed;
     for (const { field, inputs } of this.rows) for (const input of inputs) input.disabled = field.key === 'size' ? frozen : fixed;
     for (const btn of this.moveBtns) btn.disabled = fixed;
@@ -1008,11 +1035,11 @@ export class PropsPanel {
     for (const btn of this.colorField.querySelectorAll('button')) btn.disabled = frozen;
     this.heldNote.hidden = !fixed;
     this.heldNote.textContent = frozen
-      ? t('冻结了：哪一项都改不了，也删不掉。在上面的清单里点 ❄ 解冻。')
-      : t('锁定了：位置、朝向、倾斜改不了，也不能被手拿着走；尺寸、颜色照样能改。在上面的清单里点锁解开。');
+      ? t('冻结了：哪一项都改不了，也删不掉；3D 视图里点不中它，要选它就在上面的清单里点名字。再点一下「冻结」就解冻。')
+      : t('锁定了：位置、朝向、倾斜改不了，也不能被手拿着走；3D 视图里点不中它，要选它就在上面的清单里点名字。尺寸、颜色照样能改。再点一下「锁定」就解锁。');
   }
 
-  /** 锁定、冻结开关（清单上的），记一步撤销。正被手拿着的锁不了 */
+  /** 锁定、冻结开关（清单上的、设置里的），记一步撤销。正被手拿着的锁不了 */
   private toggle(id: string, flag: 'locked' | 'frozen') {
     const prop = propOf(this.host.read(), id);
     if (!prop) return;
@@ -1024,8 +1051,8 @@ export class PropsPanel {
     this.history.seal();
     this.show(true);
     const name = propLabel(prop);
-    if (flag === 'locked') this.host.status(on ? t('「{name}」锁定了：位置、朝向改不了；尺寸、颜色照样能改。', { name }) : t('「{name}」解锁了。', { name }));
-    else this.host.status(on ? t('「{name}」冻结了：哪一项都改不了，也删不掉。', { name }) : t('「{name}」解冻了。', { name }));
+    if (flag === 'locked') this.host.status(on ? t('「{name}」锁定了：挪不了，3D 视图里也点不中它；要选它就在道具清单里点名字。', { name }) : t('「{name}」解锁了。', { name }));
+    else this.host.status(on ? t('「{name}」冻结了：哪一项都改不了，也删不掉，3D 视图里也点不中它；要选它就在道具清单里点名字。', { name }) : t('「{name}」解冻了。', { name }));
   }
 
   /** 一键动作那一排按钮：做不了的是灰的，原因写在提示里。杆的「横过来 / 竖起来」也在这里跟着换 */
@@ -1086,8 +1113,8 @@ export class PropsPanel {
       }, 'icon');
       del.setAttribute('aria-label', del.title);
       del.disabled = Boolean(prop.frozen);
-      const lock = flagButton('lock', Boolean(prop.locked || prop.frozen), prop.frozen ? t('冻结的也锁定着：先解冻') : prop.locked ? t('解锁：又能挪它、转它') : t('锁定：位置、朝向、倾斜不能改，也不能被手拿着走；尺寸、颜色照样能改'), () => this.toggle(prop.id, 'locked'), Boolean(prop.frozen));
-      const freeze = flagButton('freeze', Boolean(prop.frozen), prop.frozen ? t('解冻：又能改它、删它') : t('冻结：哪一项都不能改，也删不掉'), () => this.toggle(prop.id, 'frozen'));
+      const lock = flagButton('lock', Boolean(prop.locked || prop.frozen), lockTip(prop), () => this.toggle(prop.id, 'locked'), Boolean(prop.frozen));
+      const freeze = flagButton('freeze', Boolean(prop.frozen), freezeTip(prop), () => this.toggle(prop.id, 'frozen'));
       if (prop.frozen) row.classList.add('frozen');
       row.append(pick, lock, freeze, del);
       return row;

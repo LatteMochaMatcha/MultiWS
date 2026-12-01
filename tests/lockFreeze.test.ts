@@ -1,5 +1,6 @@
 // 锁定、冻结（见 docs/lock-freeze-plan.md）：
 // 锁定 = 不能挪、不能拖（场景里站的地方、道具的位置、摆姿势时的部位）；冻结 = 整个角色、整个道具什么都不能改。
+import { Raycaster, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildFigure } from '../src/geometry/layout';
 import { type Quat, add, quatConj, quatMul } from '../src/geometry/vec';
@@ -16,6 +17,7 @@ import { forward, restState } from '../src/pose/rig';
 import { capturePins, dragAim, dragReach, turnSpine } from '../src/pose/solve';
 import { type Solver, makeSolver, posingOf, stateOf } from '../src/pose/solver';
 import { buildSkeleton } from '../src/rig/skeleton';
+import { PropsModel } from '../src/view/propsModel';
 
 const twoFigures = () => {
   const s = singleScene(defaultSpec(), '');
@@ -79,6 +81,22 @@ describe('道具：锁定、冻结', () => {
     const copied = copyProp(list, box.id, { x: 1, z: 0 });
     expect(copied.props[1].frozen).toBeUndefined();
     expect(setPropFlag(list, box.id, 'frozen', false)[0].frozen).toBeUndefined();
+  });
+
+  it('锁定、冻结的在 3D 视图里点不中，点的是它后面的道具', () => {
+    const front = { ...makeProp([], 'box', { x: 0, z: 0, yaw: 0 }), id: 'front', pos: [0, 0, 1] as [number, number, number] };
+    const back = { ...front, id: 'back', pos: [0, 0, -1] as [number, number, number] };
+    const view = new PropsModel();
+    const ray = new Raycaster(new Vector3(0, 0.1, 5), new Vector3(0, 0, -1));
+    const hit = (list: readonly (typeof front)[]) => {
+      view.sync(list, null);
+      return view.hit(ray, (id) => canMoveProp(list.find((p) => p.id === id)!))?.id ?? null;
+    };
+    const plain = [front, back];
+    expect(hit(plain)).toBe('front');
+    expect(hit(setPropFlag(plain, 'front', 'locked', true) as typeof plain)).toBe('back');
+    expect(hit(setPropFlag(plain, 'front', 'frozen', true) as typeof plain)).toBe('back');
+    expect(hit(setPropFlag(setPropFlag(plain, 'front', 'locked', true), 'back', 'frozen', true) as typeof plain)).toBeNull();
   });
 
   it('存档读回来照旧', () => {

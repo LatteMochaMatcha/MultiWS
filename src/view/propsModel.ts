@@ -171,10 +171,11 @@ export class PropsModel {
     this.root.updateMatrixWorld(true);
   }
 
-  /** 点中了哪件道具，离镜头多远 */
-  hit(ray: THREE.Raycaster): { id: string; distance: number } | null {
+  /** 点中了哪件道具，离镜头多远。can 说不行的那几件当它不在，后面的照样点得中 */
+  hit(ray: THREE.Raycaster, can: (id: string) => boolean): { id: string; distance: number } | null {
     let best: { id: string; distance: number } | null = null;
     for (const [id, e] of this.entries) {
+      if (!can(id)) continue;
       const hit = ray.intersectObject(e.mesh, false)[0];
       if (hit && (!best || hit.distance < best.distance)) best = { id, distance: hit.distance };
     }
