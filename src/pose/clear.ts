@@ -12,9 +12,11 @@
  * 都不行才退回静止的样子（静止时本来就摆得开，但身子弯下去、走起来它都不动）。原来的那几条里挤在两个身子之间的（三个上半身时正中那个身子的手臂，
  * 见 SQUEEZE）也这样：转到 MAX_TURN 还插着就往身前抬着推，还要让开别的身子上挤着的那几条。
  * 手腕外面那一截要空着，手才缝得上（见 STUB）。
+ * 用体块拼的、有上半身背对背的（楚云萱）还不许肘、前臂、手横过身子正中的脸和胸（见 keepOut），整条手臂照摆好的身体量（见 wholePosed），
+ * 跟着动的手臂让不开时先往身子外侧摆开、再退回静止（见 SPREAD_STEP、UPPER_ROOM）。
  * 纯函数。
  */
-import { type Quat, type V3, add, dot, len, mul, norm, quatBetween, quatConj, quatMul, rotate, sub } from '../geometry/vec';
+import { type Quat, type V3, add, cross, dot, len, mul, norm, quatBetween, quatConj, quatMul, rotate, sub } from '../geometry/vec';
 import { torsoOf } from './fit';
 import type { Limb } from './limbs';
 import { quatAngle, quatLimit } from './math';
@@ -46,6 +48,20 @@ const BACK_MAX = (60 * Math.PI) / 180;
 /** 再往前多抬最多抬到多少：再高就成了平白举着手（叉腰的那条举到脸前） */
 const LIFT_MORE = (60 * Math.PI) / 180;
 const PARTLY = [0.75, 0.5, 0.25];
+/** 用体块拼的（楚云萱）跟着动的手臂上面几样都让不开时，整条往身子外侧摆开：每一档多少、最多多少（见 clearArms） */
+const SPREAD_STEP = (10 * Math.PI) / 180;
+const SPREAD_MAX = (90 * Math.PI) / 180;
+/**
+ * 往外侧摆开的那几样，肘、手最高可以到肩关节往上这么多（按标准人台的米；姿势里的肘、手本来就更高的照姿势）：
+ * 那条高度限制是怕往前抬、往后摆时手肘从两个头中间翘上去，摆到身子外侧的翘不到头中间；蹲着时往外摆开，肘就比肩高三四厘米。
+ * 只放宽到肩膀往上，不加在姿势的高度上：举枪瞄准时手本来就举到眼睛那么高，再加的话前臂跟着摆开朝上翘，手举到头旁边
+ */
+const SPREAD_ABOVE = 0.06;
+/**
+ * 用体块拼的（楚云萱）上臂靠肩膀的那一截（UPPER_FROM 到肘之前）再多让这么多：肩关节埋在一大块身子里，手臂往前、往下一点，
+ * 上臂根就擦着躯干、最外一列胸进去一两厘米（看着是从身子里长出来的）。不放这一截的话，手往下的姿势一组三条只有一条垂得下来
+ */
+const UPPER_ROOM = 0.012;
 /**
  * 挤在两个身子之间的手臂（三个上半身时正中那个身子的两条）：姿势摆了它，肩关节离另一个身子的哪条手臂的肩关节
  * 又不到上臂长的 SQUEEZE 倍。这几条两边都是别的身子，照姿势垂下去整条埋进旁边那个身子里，往哪边推都推不出来，
@@ -75,6 +91,10 @@ const WRIST_ROOM = 0.016;
 const STUB_BONES = 2;
 /** 让开以后手腕外面那一截还贴着身体的，再补着转这么多（只管这一截，不改让开没让开） */
 const STUB_TURN = (10 * Math.PI) / 180;
+/**
+ * 用体块拼的、有上半身背对背的（楚云萱）：前臂和手离整个身子的左右正中至少要有「肩关节离正中多远，再加上臂长的 KEEP 倍」，见 clearArms 的 keepOut
+ */
+const KEEP = 0.5;
 /** 身上的骨骼：手臂以外、量身体时用来换算的那些 */
 const BODY_BONE = /^(?:Hips|Spine|Chest|UpperChest|Neck|Head|UpperLeg|LowerLeg|Foot|Toes|LowerBody|Abdomen)(?:_[LR])?(?:\.\d+)?$/;
 
@@ -130,10 +150,10 @@ export function clearArms(
    * 只在所有手臂都摆好以后补着推的时候量（见 freeStub）：算进让开没让开的话，挨着别的手臂垂着的几条（肩部聚拢）全都让不开、
    * 退回静止的样子
    */
-  const samples = (limb: Limb, f: Frame): { p: V3; r: number; stub?: boolean; end?: boolean }[] => {
+  const samples = (limb: Limb, f: Frame): { p: V3; r: number; stub?: boolean; end?: boolean; upper?: boolean }[] => {
     const [upper, fore, hand] = rods(limb, f);
-    const out: { p: V3; r: number; stub?: boolean; end?: boolean }[] = [];
-    for (const t of [UPPER_FROM, 0.6, 0.8, 1]) out.push({ p: lerp3(upper.a, upper.b, t), r: upper.r });
+    const out: { p: V3; r: number; stub?: boolean; end?: boolean; upper?: boolean }[] = [];
+    for (const t of [UPPER_FROM, 0.6, 0.8, 1]) out.push({ p: lerp3(upper.a, upper.b, t), r: upper.r, upper: t < 1 });
     // end：手腕和手（见 slack）
     for (const t of [0.25, 0.5, 0.75, 1]) out.push({ p: lerp3(fore.a, fore.b, t), r: fore.r, end: t === 1 });
     for (const t of [0.5, 1]) out.push({ p: lerp3(hand.a, hand.b, t), r: hand.r, end: true });
@@ -181,6 +201,24 @@ export function clearArms(
     ];
     return { depth: r - d, out: len(g) > 1e-12 ? rotate(f.rot[best], norm(g)) : [0, 1, 0] };
   };
+  /**
+   * 用体块拼的、有上半身背对背的（楚云萱）：肩关节埋在一大块身子里、离左右正中很近（比最外一列胸还靠里），
+   * 姿势里手往身前、往中间去的（抱着胳膊；冲刺时后排的手臂往前甩到前排胸前），前臂和手就横过正中的脸和胸。
+   * 所以肘、前臂、手不许进到离正中不到「肩关节离正中多远，再加上臂长的 KEEP 倍」的那一片里，进去了和插进身体一样往外推。
+   * 整个身子不歪不转（胯不转、背不弯，见 pose/ring.ts），左右正中就是骨架的 x = 0
+   */
+  const keepOut = isBlockRig(rig)
+    ? (limb: Limb, p: V3, r: number): { depth: number; out: V3 } => {
+        const x = rig.head[limb.upper][0];
+        const side = x < 0 ? -1 : 1;
+        return { depth: Math.abs(x) + KEEP * limb.len1 + r - p[0] * side, out: [side, 0, 0] };
+      }
+    : null;
+  /**
+   * 用体块拼的（楚云萱）整条手臂都照摆好的姿势量（有 posed 的话）：照静止姿势换算着量的话，蹲下时抬起来的大腿、弯腰时探出去的胸
+   * 换算到哪根骨骼都差得远，手臂插进去 3–6 cm 还当没碰着。别的身体照旧只有手腕外面那一截照 posed 量
+   */
+  const wholePosed = posed && isBlockRig(rig) ? posed : null;
   /** 一点插进别的手臂多深、往外的方向 */
   const intoArms = (p: V3, r: number, others: Rod[]): { depth: number; out: V3 } => {
     let depth = -Infinity;
@@ -204,23 +242,34 @@ export function clearArms(
   /** 一条手臂插得最深的那一点（withStub：手腕外面那一截也量），每个点先减掉让给它的那一截（见 slack） */
   const worst = (limb: Limb, others: Rod[] | null, withStub = false): { p: V3; depth: number; out: V3 } => {
     let hit = { p: [0, 0, 0] as V3, depth: -Infinity, out: [0, 1, 0] as V3 };
+    /** 最深的是照 wholePosed 量的那一下：往外的方向最后只给这一点求（每个点都求梯度要多量六次，套一个姿势慢一倍多） */
+    let lazy = false;
     const give = slack.get(limb);
-    for (const { p, r, stub, end } of samples(limb, frame)) {
+    for (const { p, r, stub, end, upper } of samples(limb, frame)) {
       if (stub && !withStub) continue;
-      const inBody = stub && posed ? intoPosed(p, r, posed) : intoBody(p, r, frame, stub ? STUB_BONES : 1);
-      const less = !give || stub ? 0 : end ? give.end : give.rest;
-      for (const probe of [inBody, others ? intoArms(p, r, others) : null]) {
-        if (probe && probe.depth - less > hit.depth) hit = { p, ...probe, depth: probe.depth - less };
+      const inBody = wholePosed
+        ? { depth: r - wholePosed(p[0], p[1], p[2]), out: null }
+        : stub && posed
+          ? intoPosed(p, r, posed)
+          : intoBody(p, r, frame, stub ? STUB_BONES : 1);
+      const less = (!give || stub ? 0 : end ? give.end : give.rest) + (upper && wholePosed ? UPPER_ROOM * scale : 0);
+      for (const probe of [inBody, others ? intoArms(p, r, others) : null, keepOut && !stub && !upper ? keepOut(limb, p, r) : null]) {
+        if (probe && probe.depth - less > hit.depth) {
+          lazy = !probe.out;
+          hit = { p, depth: probe.depth - less, out: probe.out ?? hit.out };
+        }
       }
     }
+    if (lazy && wholePosed) hit.out = intoPosed(hit.p, 0, wholePosed).out;
     return hit;
   };
   /** 一条手臂现在比 GRACE 多插了多深：整条里最深的（rest）、手腕和手上最深的（end）；手腕外面那一截不算 */
   const excess = (limb: Limb, others: Rod[] | null): { rest: number; end: number } => {
     const out = { rest: 0, end: 0 };
-    for (const { p, r, stub, end } of samples(limb, frame)) {
+    for (const { p, r, stub, end, upper } of samples(limb, frame)) {
       if (stub) continue;
-      const over = Math.max(intoBody(p, r, frame).depth, others ? intoArms(p, r, others).depth : -Infinity) - grace;
+      const kept = keepOut && !upper ? keepOut(limb, p, r).depth : -Infinity;
+      const over = Math.max(intoBody(p, r, frame).depth, others ? intoArms(p, r, others).depth : -Infinity, kept) - grace;
       out.rest = Math.max(out.rest, over);
       if (end) out.end = Math.max(out.end, over);
     }
@@ -388,17 +437,35 @@ export function clearArms(
       const shoulder = frame.pos[limb.upper][1] + 0.02 * scale;
       const ceiling = [Math.max(frame.pos[limb.lower][1] + 0.02 * scale, shoulder), Math.max(frame.pos[limb.end][1] + 0.02 * scale, shoulder)];
       let best: { off: number; locals: Quat[] } | null = null;
-      const consider = (depth: number) => {
-        if (depth > grace || frame.pos[limb.lower][1] > ceiling[0] || frame.pos[limb.end][1] > ceiling[1]) return;
+      /** 让得开、不太高的记下来（离姿势原意最近的留着）；返回让没让开 */
+      const consider = (depth: number, above = 0): boolean => {
+        if (depth > grace || frame.pos[limb.lower][1] > Math.max(ceiling[0], shoulder + above) || frame.pos[limb.end][1] > Math.max(ceiling[1], shoulder + above)) return false;
         const now = armWays(limb, frame);
         const off = Math.acos(Math.max(-1, Math.min(1, dot(now[0], want[0])))) + 0.5 * Math.acos(Math.max(-1, Math.min(1, dot(now[1], want[1]))));
         if (!best || off < best.off) best = { off, locals: chain.map((j) => state.local[j]) };
+        return true;
       };
       for (let angle = LIFT_MAX + LIFT_STEP; angle <= LIFT_MORE + 1e-9; angle += LIFT_STEP) consider(lifted(limb, chain, start, angle, others(), blocky));
       for (let angle = LIFT_STEP; angle <= BACK_MAX + 1e-9; angle += LIFT_STEP) consider(lifted(limb, chain, start, -angle, others(), blocky));
       for (const keep of PARTLY) {
         put(chain, start.map((q) => nlerpQuat([0, 0, 0, 1], q, keep)));
         consider(relieve(limb, others(), NUDGE, blocky));
+      }
+      // 用体块拼的（楚云萱）：整条往身子外侧摆开（朝整个身子的左右、水平）。手往下的姿势（站着、走）一组三条只有一条垂得下来，
+      // 别的往下就碰到胸、胯，上面几样都不行就退回静止的平伸；往外摆开一点就是斜着垂下来的一把扇子
+      if (blocky) {
+        const side: V3 = [rig.head[limb.upper][0] < 0 ? -1 : 1, 0, 0];
+        for (let angle = SPREAD_STEP; angle <= SPREAD_MAX + 1e-9; angle += SPREAD_STEP) {
+          put(chain, start);
+          const along = armWays(limb, frame)[0];
+          const axis = cross(along, side);
+          const room = Math.acos(Math.max(-1, Math.min(1, dot(along, side))));
+          if (len(axis) < 1e-6) break;
+          // 最后一档正好摆到朝外水平（离那里不到一档的时候）
+          swing(limb, axisTurn(norm(axis), Math.min(angle, room)));
+          // 摆得越开离姿势越远：头一个让得开的就是这一样里最好的
+          if (consider(relieve(limb, others(), NUDGE, blocky), SPREAD_ABOVE * scale) || angle >= room) break;
+        }
       }
       const found = best as { off: number; locals: Quat[] } | null;
       if (found) {

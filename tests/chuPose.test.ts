@@ -2,7 +2,7 @@
 // 挤在一起的腿都摆成一样、手臂照整个身子的左右；手臂夹在胸中间也摆得动（pose/clear.ts）；三十只胸是同一种形状（geometry/clone.ts 的 plainPieces）
 import { describe, expect, it } from 'vitest';
 import { plainPieces } from '../src/geometry/clone';
-import { type ChestShape, type Figure, type Part, shapeInverse, shapeMatrix } from '../src/geometry/figure';
+import { type ChestShape, type Figure, type Part, shapeInverse, shapeMatrix, worldTransforms } from '../src/geometry/figure';
 import { buildFigure } from '../src/geometry/layout';
 import { type Quat, type V3, mat3Apply, quatConj, rotate, sub } from '../src/geometry/vec';
 import { addBlock, setSplitTorso } from '../src/model/blocks';
@@ -146,6 +146,29 @@ describe('楚云萱套现成姿势', () => {
       for (const limb of moved) {
         const w = after.pos[limb.end];
         expect(posedDist(w[0], w[1], w[2]) / figure.scale, `${name} ${rig.names[limb.end]}`).toBeGreaterThan(room);
+      }
+    }
+  });
+});
+
+describe('楚云萱套现成姿势：手臂不横过正中的脸和胸', () => {
+  it('手往身前、往中间去的姿势：肘、前臂、手都不进到最外一列胸以内的身前、身后', () => {
+    const body = bodyDist(figure, spec.blend);
+    const at = worldTransforms(figure);
+    const chestX = Math.max(...figure.parts.filter((p) => p.type === 'chest').map((p) => Math.abs(at.get(p.name)!.pos[0])));
+    // 不加这条规矩时（2.8.6.1 之后先改成 T-pose 的那一版）：抱着胳膊最上面一对横在脸前，冲刺时后排的手臂往前甩到前排胸前，
+    // 直拳、伸手够东西的手伸到正中。60 个现成姿势一共 88 条横过去
+    for (const name of ['抱着胳膊', '冲刺', '直拳', '伸手够东西']) {
+      const { posing, followers } = followArms(solver, fitArms(solver, fitRing(solver, preset(name))));
+      const posedDist = wristBodyDist(figure, spec.blend, poseMatrices(rig, forward(rig, stateOf(solver, posing)), figure.scale));
+      const after = forward(rig, stateOf(solver, clearArms(solver, posing, body, figure.scale, spec.shape.limbs, followers, posedDist)));
+      for (const limb of solver.limbs.filter((l) => l.kind === 'arm')) {
+        const elbow = after.pos[limb.lower];
+        const wrist = after.pos[limb.end];
+        for (const p of [elbow, wrist, [(elbow[0] + wrist[0]) / 2, (elbow[1] + wrist[1]) / 2, (elbow[2] + wrist[2]) / 2] as V3]) {
+          const crossing = Math.abs(p[0]) < 0.85 * chestX && Math.abs(p[2]) > 0.15 * figure.scale;
+          expect(crossing, `${name} ${rig.names[limb.end]} ${p.map((v) => v.toFixed(2))}`).toBe(false);
+        }
       }
     }
   });
