@@ -1,4 +1,7 @@
 {
+  "青绿": "Teal",
+  "玫红": "Rose",
+  "琥珀": "Amber",
   "更多": "More",
   "正面、侧面、背面、斜侧，显示骨骼": "Front, side, back, 3/4 views; show bones",
   "导出白模、带骨骼 GLB、VRM、OBJ、STL、截图": "Export base mesh, rigged GLB, VRM, OBJ, STL, PNG",

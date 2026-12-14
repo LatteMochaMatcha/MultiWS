@@ -88,7 +88,6 @@
   "跟随系统": "System",
   "浅色": "Light",
   "深色": "Dark",
-  "主题：{name}": "Theme: {name}",
   "这个浏览器没能启动 3D 显示（WebGL）。换用新版 Edge 或 Chrome，或在浏览器设置里打开硬件加速后再试。": "This browser couldn't start the 3D display (WebGL). Try a recent version of Edge or Chrome, or turn on hardware acceleration in the browser settings and try again.",
   "左 {n}°": "L {n}°",
   "右 {n}°": "R {n}°",

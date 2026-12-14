@@ -238,6 +238,8 @@ import { MATERIAL_INFO } from './view/materials';
 import { type BakedMesh, PartsModel, disposeTree } from './view/partsModel';
 import { installChangelog } from './view/changelog';
 import { PHONE_QUERY, Phone, jumpLabel } from './view/phone';
+import { installSchemePicker, syncSchemeTheme } from './view/scheme';
+import { installSliderBoxes } from './view/sliderBox';
 import { PoseHandles } from './view/poseHandles';
 import { type RefSlot, REF_SLOTS, ReferenceImages, loadPicture } from './view/references';
 import { Tour } from './view/tour';
@@ -1533,15 +1535,17 @@ blendInput.addEventListener('input', () => {
   commit('blend');
 });
 blendInput.addEventListener('change', () => history.seal());
+/** 平时显示 least 位小数；在数字框里打了更细的数（最多两位）就照两位显示 */
+const upTo2 = (v: number, least: number) => (Number(v.toFixed(2)) === Number(v.toFixed(least)) ? v.toFixed(least) : v.toFixed(2));
 function syncBlend() {
   const cm = spec.blend * 100;
   if (Math.abs(Number(blendInput.value) - cm) > 1e-6) blendInput.value = String(cm);
   blendInput.disabled = spec.meshMode !== 'fused';
-  $('o-blend').textContent = `${cm.toFixed(1)} cm`;
+  $('o-blend').textContent = `${upTo2(cm, 1)} cm`;
 }
 
 const shapeText = (d: ShapeDef, v: number) =>
-  d.key === 'height' ? `${v.toFixed(2)} m` : d.key === 'headRatio' ? v.toFixed(1) : v.toFixed(2);
+  d.key === 'height' ? `${v.toFixed(2)} m` : d.key === 'headRatio' ? upTo2(v, 1) : v.toFixed(2);
 
 /**
  * 一个体型滑块。只管一个部件的那几个（胸部大小、手臂长短、腿长短、尾巴、阴茎）摆两处：「体型」里一份，
@@ -1850,10 +1854,23 @@ try {
   // 读不到就跟随系统
 }
 
+const syncThemeSeg = buildSeg($('segTheme'), THEMES, (v) => THEME_LABEL[v], (picked) => {
+  theme = picked;
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // 存不了也照样切换
+  }
+  applyTheme();
+});
+installSchemePicker($('schemeSwatches'));
+
 function applyTheme() {
   if (theme === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
-  $('btnTheme').textContent = t('主题：{name}', { name: THEME_LABEL[theme] });
+  // 别的几套配色的深色要靠 <html> 上的记号，见 view/scheme.ts
+  syncSchemeTheme(theme);
+  syncThemeSeg(theme, true);
 }
 
 const langPick = $<HTMLSelectElement>('lang');
@@ -1862,16 +1879,6 @@ langPick.value = LANG;
 langPick.addEventListener('change', () => {
   save();
   setLang(langPick.value as Lang);
-});
-
-$('btnTheme').addEventListener('click', () => {
-  theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
-  try {
-    localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    // 存不了也照样切换
-  }
-  applyTheme();
 });
 
 /* ---------------- 3D 视图 ---------------- */
@@ -8553,6 +8560,8 @@ $('btnTour').addEventListener('click', () => startTour());
 
 desc.value = text;
 applyTheme();
+// 滑块旁边的数字换成能打字的框（滑块到这里都建好了，见 view/sliderBox.ts）
+installSliderBoxes();
 render();
 rebuild();
 startScene();

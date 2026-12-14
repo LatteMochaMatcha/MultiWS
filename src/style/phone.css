@@ -1,0 +1,208 @@
+/* ================= 手机竖屏 =================
+   3D 视图铺满整屏；设定放在底下的抽屉里，一次只看一栏（view/phone.ts 管哪一栏、抽屉多高、开着哪个弹出层）。
+   造型：抽屉（bottom sheet）三档（data-sheet：peek 只露栏目名 / fit 照内容定高 / full 几乎整屏），上沿一排标签页，3D 视图让到抽屉上面。
+   摆姿势：没有抽屉，底下一条导航条（navigation bar），点了弹出那一栏的卡片（data-card：open / joint 点中关节的小卡片）。
+   「更多」菜单（就是标题区）、导出面板、视角小浮层：data-pop。
+   600px 以内不管横竖都算：键盘弹出来时页面会变得比宽还矮，不能因此翻成左右两栏。
+   写在「用手指点的屏幕」后面：同样的选择器以这里为准 */
+@media (max-width:600px),(max-width:820px) and (orientation:portrait){
+  html,body{height:100%;overflow:hidden}
+  .app{display:block;height:100%;
+    /* 抽屉照这一栏的内容定高（--sheet-fit 由 phone.ts 量了写上来，还没量时用 --sheet-low），夹在最矮和六成屏之间 */
+    --sheet-peek:92px;--sheet-min:196px;--sheet-low:34%;--sheet-tall:62%;--sheet-gap:56px;
+    --sheet:clamp(var(--sheet-min),var(--sheet-fit,var(--sheet-low)),var(--sheet-tall));
+    --bar:64px;--top:env(safe-area-inset-top,0px);--bottom:env(safe-area-inset-bottom,0px);
+    /* 3D 视图底下压在抽屉下面多少（抽屉是圆角，免得露出缝），舞台底边的按钮从这里往上算 */
+    --tuck:28px;--foot:calc(var(--tuck) + 12px)}
+  .app[data-sheet="peek"]{--sheet:var(--sheet-peek)}
+  .app[data-sheet="full"],:root.typing .app[data-sheet]{--sheet:calc(100% - var(--sheet-gap))}
+  .app[data-mode="pose"]{--tuck:0px;--foot:12px}
+  .phone-only{display:block}
+  .desk-only{display:none}
+  /* 顶栏拆开：模式、撤销重做、读数、「更多」各自浮在 3D 视图上（3D 视图钉在左上角、铺满宽，坐标和放在它里面一样） */
+  .topbar{display:contents}
+  .mode,.readout,.history,#btnMore{z-index:3}
+
+  /* ---------- 3D 视图 ---------- */
+  .stage{position:fixed;left:0;right:0;top:0;z-index:1;height:calc(100% - var(--sheet) + var(--tuck))}
+  .app[data-mode="pose"] .stage{height:calc(100% - var(--bar) - var(--bottom))}
+  /* 顶上一条：左边造型 / 摆姿势，右边撤销、重做、「更多」 */
+  /* 浮在 3D 视图上：槽底下垫一层面板色（半透明的槽色直接盖在模型上看不清） */
+  .mode button{padding:0 16px;font-size:14px}
+  .icon-btn,.history button{width:40px;height:40px;display:grid;place-items:center;padding:0;font:inherit;border:0;border-radius:20px;background-color:var(--md-surface-container);color:var(--md-on-surface-variant);box-shadow:var(--md-elev-1);cursor:pointer}
+  .icon-btn svg{width:22px;height:22px}
+  #btnMore{display:grid;position:absolute;top:calc(8px + var(--top));right:8px}
+  #btnMore[aria-expanded="true"]{--st:var(--md-on-secondary-container-rgb);background-color:var(--md-secondary-container);color:var(--md-on-secondary-container);border-radius:var(--md-md)}
+  .history button[aria-pressed="true"]{border-radius:var(--md-md)}
+  /* 读数：顶栏下面一行小字，只留身高和头身（有警告也留着） */
+  .readout{position:absolute;top:calc(56px + var(--top));left:12px;right:12px;gap:0 10px}
+  .readout span{padding:0;background:none;font-size:11px;color:var(--md-on-surface-variant);text-shadow:0 0 3px var(--stage-top)}
+  .readout span:nth-child(n+3):not(.warn){display:none}
+  .hint:not(.tip){display:none}
+  /* 提示放在左下角、右边那排按钮的左边（和选中的部件同一个位置：一选中提示就收起） */
+  .hint.tip{left:8px;right:76px;bottom:var(--foot);transform:none;width:auto;max-width:none;padding:10px 14px;text-align:left;line-height:1.45}
+  /* 右边一竖排：视角（小的色调按钮）、导出（悬浮操作按钮 FAB） */
+  .side{position:absolute;right:12px;bottom:var(--foot);display:flex;flex-direction:column;align-items:center;gap:12px}
+  .round{--st:var(--md-on-secondary-container-rgb);width:48px;height:48px;display:grid;place-items:center;padding:0;border:0;border-radius:24px;background-color:var(--md-secondary-container);color:var(--md-on-secondary-container);box-shadow:var(--md-elev-2);cursor:pointer;transition:border-radius var(--md-spatial-fast),background-color var(--md-effects)}
+  .round svg{width:22px;height:22px}
+  .round.primary{--st:var(--md-on-primary-rgb);width:56px;height:56px;border-radius:var(--md-lg);background-color:var(--md-primary);color:var(--md-on-primary);box-shadow:var(--md-elev-3)}
+  .round.primary svg{width:24px;height:24px}
+  .round[aria-expanded="true"]:not(.primary){border-radius:var(--md-md);background-color:var(--md-secondary);color:var(--md-on-secondary)}
+  .round:active{border-radius:var(--md-md);background-image:linear-gradient(rgba(var(--st),.12),rgba(var(--st),.12))}
+  .round.primary:active{border-radius:var(--md-xl)}
+  .round:focus-visible{outline:var(--md-focus);outline-offset:2px}
+  /* 舞台底边那一条拆开，里面的东西各自对着 3D 视图摆：左下角选中的部件，右边浮出视角 */
+  .stage-foot,.dock{display:contents}
+  .picked{position:absolute;left:8px;bottom:var(--foot);max-width:calc(100% - 88px);padding-left:16px}
+  .picked span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .picked button{width:36px;height:36px;border-radius:18px}
+  /* 视角、骨骼：点「视角」才从右边浮出来，在「视角」按钮左边，一组一行 */
+  .dock .views{position:absolute;right:76px;bottom:var(--foot);box-shadow:var(--md-elev-2)}
+  .dock .views:first-child{bottom:calc(var(--foot) + 56px)}
+  .app:not([data-pop="views"]) .dock .views{visibility:hidden}
+  .app[data-pop="views"] .dock .views{animation:md-pop-in var(--md-spatial-fast);transform-origin:right center}
+  .app[data-pop] .hint{visibility:hidden}
+  .dock .views button{padding:0 14px;font-size:14px}
+  .history{position:absolute;top:calc(8px + var(--top));right:56px;flex-direction:row;gap:8px;padding:0;background:none;box-shadow:none;border-radius:0}
+  .history .ico{display:block;width:22px;height:22px}
+  .history .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+  /* ---------- 抽屉（造型） ---------- */
+  .panel{position:fixed;left:0;right:0;bottom:0;z-index:5;height:var(--sheet);display:flex;flex-direction:column;overflow:hidden;background:var(--md-surface-container-low);border-radius:var(--md-xl) var(--md-xl) 0 0;box-shadow:var(--md-elev-2)}
+  /* 上沿的把手：一道短横线；右边是「说明」开关 */
+  .grip{position:relative;flex:none;height:28px;touch-action:none;cursor:grab}
+  .grip::before{content:"";position:absolute;left:50%;top:12px;width:32px;height:4px;margin-left:-16px;border-radius:2px;background:var(--md-on-surface-variant);opacity:.4}
+  .notes-toggle{position:absolute;right:8px;top:2px;height:28px;padding:0 10px;font:inherit;font-size:12px;font-weight:500;color:var(--md-on-surface-variant);background:none;border:0;border-radius:14px;cursor:pointer}
+  .notes-toggle::before{content:"? ";font-weight:700}
+  .notes-toggle[aria-pressed="true"]{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+  /* 栏目名：一排标签页，横着滑，选中的是主色、下面一道粗线 */
+  .jump{display:flex;flex:none;overflow-x:auto;padding:0 8px;border-bottom:1px solid var(--md-outline-variant);scrollbar-width:none}
+  .jump::-webkit-scrollbar{display:none}
+  .jump button{flex:none;position:relative;min-height:44px;font:inherit;font-size:14px;font-weight:500;line-height:1.3;color:var(--md-on-surface-variant);background:none;border:0;padding:0 14px;cursor:pointer;white-space:nowrap;transition:color var(--md-effects)}
+  .jump button svg,.jump button .g{display:none}
+  /* 一排放不下、右边还有栏目名：那一头淡出去，提示能横着滑（phone.ts 滑到头就去掉 more） */
+  .app[data-mode="shape"] .jump.more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
+  .jump button[aria-current="true"]{color:var(--md-primary);font-weight:600}
+  .jump button::after{content:"";position:absolute;left:14px;right:14px;bottom:0;height:3px;border-radius:3px 3px 0 0;background:var(--md-primary);transform:scaleX(0);transition:transform var(--md-spatial-fast)}
+  .jump button[aria-current="true"]::after{transform:none}
+  .jump button:focus-visible{outline:var(--md-focus);outline-offset:-3px}
+  .panel-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;gap:0;padding:16px 16px calc(20px + var(--bottom))}
+  .app[data-sheet="peek"] .panel-scroll{visibility:hidden}
+  /* 一次只看一栏，栏目名在上面那排里了，栏里的标题就不要了 */
+  .panel-scroll>section{display:none}
+  .panel-scroll>section.tab-on{display:flex}
+  .panel-scroll>section>h2{display:none}
+  .panel-scroll>section.folded>.body{display:flex}
+  .note.long{display:none}
+  .app.notes .note.long{display:block;padding:12px 14px;border-radius:var(--md-md);background:var(--md-surface-container)}
+  /* 抽屉的底色比电脑的窗格深一级：卡片、格子跟着深一级才分得出来 */
+  .part{background:var(--md-surface-container)}
+  .part.open{background:var(--md-surface-container-high)}
+  .presets .btn,.roster .card:not(.on),.prop-tile:not(.prop-tile-add){background-color:var(--md-surface-container-high)}
+  .figure-row:not(.on){background:var(--md-surface-container)}
+  /* 部件：收着的卡片两个一排（抽屉矮，模型露得多），点开的那张占一整行；收着时不写单位 */
+  .parts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .part.open,.part.lone{grid-column:1/-1}
+  .part:not(.open) .part-unit{display:none}
+  .part:not(.open) .part-fold{grid-template-columns:auto 1fr;padding-left:12px}
+  .part:not(.open) .part-sum{grid-column:1/-1}
+  .part-head{padding-right:4px}
+  .part-count .stepper{gap:2px}
+  .part-count .stepper button{width:36px;height:36px;border-radius:18px;font-size:19px}
+  .part-count .stepper output{min-width:1.8ch}
+  /* 手动微调：选中了部件就不要「选中的部件」那一格（左下角的牌子上写着），数字格子紧一点 */
+  section[data-key="tweak"] .body:has(#tweakBody:not([hidden]))>.field:first-child{display:none}
+  .triple{grid-template-columns:3.8em repeat(3,minmax(0,1fr));gap:5px}
+  .figure-row .icon{width:40px;height:40px}
+
+  /* ---------- 摆姿势：底下一条导航条，点了弹出卡片 ---------- */
+  .app[data-mode="pose"] .panel{height:auto;padding:0;background:transparent;border-radius:0;box-shadow:none;overflow:visible;pointer-events:none}
+  .app[data-mode="pose"] .panel>*{pointer-events:auto}
+  .app[data-mode="pose"] .grip{display:none}
+  /* 导航条：图标后面一块药丸形的指示，选中的亮起来；下面是名字 */
+  .app[data-mode="pose"] .jump{order:2;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;height:calc(var(--bar) + var(--bottom));padding:0 4px var(--bottom);border:0;background:var(--md-surface-container);box-shadow:var(--md-elev-2);overflow:visible}
+  .app[data-mode="pose"] .jump button{--st:var(--md-on-surface-rgb);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:0;min-height:0;padding:0 2px;font-size:12px;font-weight:500;color:var(--md-on-surface-variant)}
+  .app[data-mode="pose"] .jump button svg{display:block;box-sizing:border-box;width:56px;max-width:100%;height:32px;padding:4px 0;border-radius:16px;flex:none;stroke-width:1.7;transition:background-color var(--md-effects)}
+  .app[data-mode="pose"] .jump button span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  .app[data-mode="pose"] .jump button[aria-current="true"]{color:var(--md-on-surface);font-weight:700}
+  .app[data-mode="pose"] .jump button[aria-current="true"] svg{background-color:var(--md-secondary-container);color:var(--md-on-secondary-container);animation:md-rail-in var(--md-spatial-fast)}
+  .app[data-mode="pose"] .jump button:active svg{background-color:rgba(var(--st),.12)}
+  .app[data-mode="pose"] .jump button::after{display:none}
+  .app[data-card="joint"] .jump button[aria-current="true"]{color:var(--md-on-surface-variant);font-weight:500}
+  .app[data-card="joint"] .jump button[aria-current="true"] svg{background-color:transparent;color:inherit;animation:none}
+  .app[data-mode="pose"] .jump [data-key="config"],.app[data-mode="pose"] .jump [data-mode="shape"]{display:none}
+  .app[data-mode="pose"] .panel-scroll{order:1;flex:none;display:none;max-height:46vh;margin:0 8px 8px;padding:16px;border-radius:var(--md-xl);background:var(--md-surface-container-low);box-shadow:var(--md-elev-3)}
+  .app[data-mode="pose"][data-card] .panel-scroll{display:flex;animation:md-rise-in var(--md-spatial-fast)}
+  /* 卡片开着时，3D 视图底边的按钮会被它盖住：先收起来 */
+  .app[data-card] .side,.app[data-card] .picked,.app[data-card] .hint{visibility:hidden}
+  /* 点中关节：只放关节那几样，两行 */
+  .app[data-card="joint"] .panel-scroll{padding:10px 12px 8px 18px}
+  .app[data-card="joint"] section[data-key="pose"]>.body>*:not(#poseJoint){display:none}
+  .app[data-card="joint"] #poseJoint{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:2px 6px}
+  .app[data-card="joint"] #poseJoint .field{grid-row:1;flex-direction:row;align-items:baseline;gap:8px;min-width:0;font-size:12px;color:var(--md-on-surface-variant)}
+  .app[data-card="joint"] #poseJoint .field>span{font-size:12px}
+  .app[data-card="joint"] #poseJointName{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .app[data-card="joint"] #poseJoint .actions{display:contents}
+  .app[data-card="joint"] #poseJoint .actions .btn{grid-row:1;min-height:36px;padding:4px 12px;border-radius:18px;white-space:nowrap}
+  .app[data-card="joint"] #posePinRow{grid-column:1/-1;grid-row:2;min-height:36px;font-size:12.5px;color:var(--md-on-surface-variant)}
+  .app[data-card="joint"] #poseJoint #poseToolRow{grid-column:1/-1;grid-row:3;align-items:center;min-height:40px}
+  .app[data-card="joint"] #poseLinkRow{grid-column:1/-1;grid-row:4;min-height:40px}
+  .app[data-card="joint"] #poseLinkRow .btn{min-height:36px}
+  .app[data-card="joint"] #poseCarryRow{grid-column:1/-1;grid-row:5;min-height:36px;font-size:12.5px}
+  .app[data-card="joint"] #poseGripRow{grid-column:1/-1;grid-row:6}
+  .app[data-card="joint"] #poseJoint #poseWayRow{grid-column:1/-1;grid-row:7;align-items:center;min-height:40px}
+  .app[data-card="joint"] #segPoseTool,.app[data-card="joint"] #segPoseWay{grid-auto-columns:84px;--ctl:36px;--ctl-r:18px}
+
+  /* ---------- 弹出层：「更多」菜单、导出面板 ---------- */
+  .scrim{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10;background:rgba(0,0,0,.4);animation:md-fade-in var(--md-effects)}
+  .scrim[hidden]{display:none}
+  /* 「更多」就是标题区：平时收着，打开时浮在右上角 */
+  header{display:none}
+  /* 标题区在内容区里：摆姿势没开卡片、抽屉收到最低时内容区是收着的，菜单打开时让它在（但看不见、不占地方） */
+  .app[data-mode="pose"][data-pop="menu"]:not([data-card]) .panel-scroll{display:flex;visibility:hidden;height:0;padding:0;margin:0;box-shadow:none;animation:none}
+  .app[data-pop="menu"] header{visibility:visible;display:flex;flex-direction:column;gap:10px;position:fixed;z-index:11;top:calc(54px + var(--top));right:8px;width:min(310px,calc(100% - 16px));max-height:calc(100% - 70px - var(--top));overflow-y:auto;padding:16px;border-radius:var(--md-lg-inc);background:var(--md-surface-container-high);box-shadow:var(--md-elev-3);animation:md-pop-in var(--md-spatial-fast);transform-origin:top right}
+  header h1,header .sub p{display:none}
+  header .title{display:block}
+  header .title-tools{justify-content:space-between;margin:0}
+  header .title .lang{flex:1;font-size:16px}
+  header .sub{margin:0}
+  header .sub .btn{font-size:14px}
+  header .repo{margin:2px 0 0}
+  /* 导出：平时只剩状态那一行（冒出来的小条），打开时从底下升起一张面板（modal bottom sheet） */
+  .panel-foot{display:contents}
+  .panel-foot .export,.panel-foot .status,.panel-foot .export-title,.panel-foot #exportWhatField,.panel-foot #exportPropsRow{display:none}
+  .app[data-pop="export"] .panel-foot .export-title{display:block}
+  .app[data-pop="export"] .panel-foot #exportWhatField:not([hidden]),.app[data-pop="export"] .panel-foot #exportPropsRow:not([hidden]){display:flex}
+  /* 状态消息（snackbar）：底下被抽屉、按钮占着，放在顶栏下面 */
+  .status.toast{display:flex;align-items:center;position:fixed;z-index:12;left:50%;top:calc(58px + var(--top));transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);min-height:48px;padding:10px 16px;border-radius:var(--md-sm);background:var(--md-inverse-surface);color:var(--md-inverse-on-surface);font-size:14px;line-height:1.45;box-shadow:var(--md-elev-3);animation:md-toast-top-in var(--md-spatial-fast)}
+  .status.toast.warn{background:var(--md-warn-container);color:var(--md-on-warn-container)}
+  .app[data-pop="export"] .panel-foot{display:flex;position:fixed;z-index:11;left:0;right:0;bottom:0;flex-direction:column;gap:12px;padding:24px 16px calc(20px + var(--bottom));border-radius:var(--md-xl) var(--md-xl) 0 0;background:var(--md-surface-container-low);box-shadow:var(--md-elev-3);animation:md-sheet-in var(--md-effects-slow)}
+  .app[data-pop="export"] .export{display:grid}
+  /* 导出面板开着时，右下角那两个悬浮按钮先让开（不然从面板的圆角后面露个边） */
+  .app[data-pop="export"] .side{visibility:hidden}
+  .app[data-pop="export"] .panel-foot .status{display:block;position:static}
+
+  /* ---------- 场景里的角色条：读数下面一行，左右滑 ---------- */
+  .scene-bar{top:calc(78px + var(--top));left:8px;max-width:calc(100% - 16px)}
+
+  /* ---------- AI 助手：窗口铺满整屏，开关它的按钮在「更多」下面 ---------- */
+  .ai-dock{position:fixed;top:0;right:0;bottom:0;left:0;z-index:20;width:auto;margin:0;border-radius:0;box-shadow:none;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+  #btnAi{position:absolute;z-index:3;top:calc(56px + var(--top));right:8px;min-height:36px;padding:0 14px 0 10px;border-radius:18px;font-size:13px;box-shadow:var(--md-elev-1)}
+  .readout{right:110px}
+  .ai-grip{display:none}
+  .ai-head{cursor:default}
+}
+@keyframes md-toast-top-in{from{opacity:0;transform:translateX(-50%) translateY(-12px)}}
+/* 很窄的手机（320 宽）：栏目名再紧一点 */
+@media (max-width:360px){
+  .jump button{padding-inline:10px}
+  .mode button{padding-inline:12px}
+}
+/* 平板竖着拿（用的是手机竖屏版面）：屏幕宽，内容限在中间 600 宽，按钮、滑块不拉满整屏；
+   摆姿势的卡片、导出面板也收在中间 */
+@media (min-width:601px) and (max-width:820px) and (orientation:portrait){
+  .panel-scroll>section{width:100%;max-width:600px;margin-inline:auto}
+  .app[data-mode="shape"] .jump{padding-inline:max(8px,calc(50% - 310px))}
+  .app[data-mode="pose"] .panel-scroll{width:calc(100% - 16px);max-width:640px;margin-inline:auto}
+  .app[data-pop="export"] .panel-foot{left:max(0px,calc(50% - 300px));right:max(0px,calc(50% - 300px))}
+}

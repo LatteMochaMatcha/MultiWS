@@ -1,0 +1,46 @@
+/* Material 3 Expressive 的令牌：形状、字体、动效、阴影、控件大小。颜色在 color.css（生成的）。
+   只用系统字体，不依赖任何外网资源。 */
+:root{
+  /* 圆角（shape scale）：极小 4、小 8、中 12、大 16、加大 20、特大 28、特大加大 32、全圆 */
+  --md-xs:4px; --md-sm:8px; --md-md:12px; --md-lg:16px; --md-lg-inc:20px; --md-xl:28px; --md-xl-inc:32px; --md-full:999px;
+
+  --f-body:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans SC",Roboto,system-ui,-apple-system,sans-serif;
+  --f-mono:"Cascadia Code","Cascadia Mono",Consolas,"Roboto Mono",ui-monospace,Menlo,monospace;
+
+  /* 动效（Expressive 的弹簧，用贝塞尔曲线近似）：spatial 管位置、大小、圆角，会稍微冲过头再回来；effects 管颜色、透明度，不冲过头 */
+  --md-spatial-fast:350ms cubic-bezier(.42,1.67,.21,.9);
+  --md-spatial:500ms cubic-bezier(.38,1.21,.22,1);
+  --md-spatial-slow:650ms cubic-bezier(.39,1.29,.35,.98);
+  --md-effects-fast:150ms cubic-bezier(.31,.94,.34,1);
+  --md-effects:200ms cubic-bezier(.34,.8,.34,1);
+  --md-effects-slow:300ms cubic-bezier(.34,.88,.34,1);
+
+  /* 阴影（elevation 1–4 级） */
+  --md-elev-1:0 1px 2px rgba(0,0,0,.3),0 1px 3px 1px rgba(0,0,0,.15);
+  --md-elev-2:0 1px 2px rgba(0,0,0,.3),0 2px 6px 2px rgba(0,0,0,.15);
+  --md-elev-3:0 1px 3px rgba(0,0,0,.3),0 4px 8px 3px rgba(0,0,0,.15);
+  --md-elev-4:0 2px 3px rgba(0,0,0,.3),0 6px 10px 4px rgba(0,0,0,.15);
+
+  /* 控件大小：用鼠标时是 Expressive 的 XS 档（高 32），用手指时是 S 档（高 40，见下面）。
+     --ctl 高度，--ctl-r 它的半圆角（写成具体的数，按下去变形时过渡才顺），
+     --ctl-in 连在一起的按钮组里朝里那一侧的圆角，--ctl-pad 左右留白 */
+  --ctl:32px; --ctl-r:16px; --ctl-in:4px; --ctl-pad:12px;
+  /* 焦点环 */
+  --md-focus:3px solid var(--md-secondary);
+
+  /* ---------- 旧名字：别处（update.css、diag.css、dev/annotate.ts、viewport.ts）还在用，对到新角色上 ---------- */
+  --bg:var(--md-surface-container-low); --panel:var(--md-surface); --ink:var(--md-on-surface); --muted:var(--md-on-surface-variant);
+  --line:var(--md-outline-variant); --accent:var(--md-primary); --accent-ink:var(--md-on-primary); --chip:var(--md-surface-container-highest);
+  --warn:var(--md-warn);
+  --m-number:var(--md-primary-container); --m-tag:var(--md-mark-tag); --m-keyword:var(--md-mark-keyword); --m-measure:var(--md-mark-measure);
+  --glass:var(--md-surface-container); --shade:rgba(0,0,0,.2); --edge:rgba(var(--md-on-surface-rgb),.3); --press:rgba(var(--md-on-primary-rgb),.16);
+}
+/* 下凹的槽（切换按钮组 .seg 和顶上的「造型 / 摆姿势」）：槽底，往上几档渐深的阴影色，下沿一道亮边。
+   深色主题靠 <html> 上的 data-dark（view/scheme.ts 写的） */
+:root{--groove:rgba(var(--md-on-surface-rgb),.08); --groove-1:rgba(var(--md-on-surface-rgb),.13); --groove-2:rgba(var(--md-on-surface-rgb),.19); --groove-3:rgba(var(--md-on-surface-rgb),.28); --groove-lit:rgba(255,255,255,.8)}
+/* 深色的面板本来就接近黑，槽底再压黑就看不见了：槽底略提亮，上沿压黑，下沿的亮边加重 */
+:root[data-dark]{--groove:rgba(var(--md-on-surface-rgb),.1); --groove-1:rgba(var(--md-on-surface-rgb),.04); --groove-2:rgba(0,0,0,.3); --groove-3:rgba(0,0,0,.55); --groove-lit:rgba(255,255,255,.18)}
+/* 用手指点的屏幕：能点的东西放大到 S 档 */
+@media (pointer:coarse){
+  :root{--ctl:40px; --ctl-r:20px; --ctl-in:8px; --ctl-pad:16px}
+}
