@@ -22,10 +22,10 @@ import { t } from '../i18n';
 /** 和 style.css 里手机竖屏那一段的条件一样（电脑那一段是它的反面） */
 export const PHONE_QUERY = '(max-width: 600px), (max-width: 820px) and (orientation: portrait)';
 
-/** 手机抽屉的三档：只露栏目名 / 照这一栏的内容定高（最高六成屏）/ 几乎整屏 */
+/** 手机抽屉的三档：只露栏目名 / 照这一栏的内容定高 / 几乎整屏 */
 export type Sheet = 'peek' | 'fit' | 'full';
 type Mode = 'shape' | 'pose';
-type Pop = 'menu' | 'export' | 'views';
+type Pop = 'menu' | 'export' | 'views' | 'tabs';
 
 /** 每个模式上次看的是哪一栏、「说明」开没开，记在浏览器里 */
 const TABS_KEY = 'oc-basemesh-tabs';
@@ -152,7 +152,8 @@ export class Phone {
       if (this.app.dataset.pop === 'views') this.setPop(null);
       if (this.on && this.mode === 'pose' && this.app.dataset.card === 'open') this.closeCard();
     });
-    this.mq.addEventListener?.('change', () => this.sync());
+    if (this.mq.addEventListener) this.mq.addEventListener('change', () => this.sync());
+    else this.mq.addListener(() => this.sync());
     this.sync();
   }
 
@@ -269,10 +270,16 @@ export class Phone {
 
   /** 开、关一个弹出层（同一时间只开一个） */
   setPop(pop: Pop | null) {
+    const leavingTabs = this.pop === 'tabs' && pop !== 'tabs';
     if (pop) this.app.dataset.pop = pop;
     else delete this.app.dataset.pop;
     // 手机上菜单、导出面板底下垫一层压暗的；电脑上是小下拉，点别处关掉，不压暗
-    document.getElementById('scrim')!.hidden = !this.on || (pop !== 'menu' && pop !== 'export');
+    document.getElementById('scrim')!.hidden = !this.on || (pop !== 'menu' && pop !== 'export' && pop !== 'tabs');
+    if (leavingTabs && this.on) {
+      // 网格和横排共用同一批按钮。收起后把当前栏目重新滚回可见范围。
+      document.querySelector<HTMLElement>('#jump [aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+      this.fadeTabs();
+    }
     for (const b of document.querySelectorAll<HTMLElement>('[data-pop-for]')) {
       b.setAttribute('aria-expanded', String(pop === b.dataset.popFor));
     }
@@ -327,7 +334,7 @@ export class Phone {
     for (const b of document.querySelectorAll<HTMLButtonElement>('#jump button')) {
       const on = b.dataset.key === lead;
       b.setAttribute('aria-current', String(on));
-      if (on && this.on) b.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      if (on && this.on) b.scrollIntoView?.({ block: 'nearest', inline: 'center' });
     }
     // 电脑上面板顶上写这一栏（这一组）的名字
     const title = group ? group.label : key ? this.sections.get(key)?.querySelector('.fold')?.textContent : '';
@@ -347,6 +354,12 @@ export class Phone {
 
   /** 进出手机版面时把记号对齐（转屏、拉窗口） */
   private sync() {
+    // 手机顶栏给撤销、重做和冻结留出触摸空间。沿用原按钮，保持事件和禁用状态。
+    const reset = document.getElementById('btnReset')!;
+    document.querySelector('.history')!.setAttribute('aria-label', this.on ? t('撤销、重做、冻结') : t('撤销、重做、初始化、冻结'));
+    reset.classList.toggle('btn', this.on);
+    if (this.on) document.getElementById('phoneReset')!.append(reset);
+    else document.getElementById('btnFreeze')!.before(reset);
     this.setMode(this.mode);
   }
 
@@ -384,23 +397,33 @@ export class Phone {
 
   /**
    * 手机造型：量现在这一栏的内容有多高，抽屉就开多高（样式里再夹在最矮、最高之间）。
-   * 内容少的栏（描述、预设、参考图）抽屉矮，模型大；内容多的（排布、体型）到六成屏为止，里面滚
+   * 内容少的栏（描述、预设、参考图）抽屉矮，模型大；内容多的（排布、体型）到上限为止，里面滚
    */
   private fit() {
-    if (!this.on || this.mode !== 'shape') return;
+    if (!this.on || this.mode !== 'shape' || this.pop === 'tabs') return;
     const section = this.shown ? this.sections.get(this.shown) : undefined;
     if (!section || !section.offsetParent) return;
     const scroll = this.panelScroll();
     const pad = getComputedStyle(scroll);
     const chrome = document.getElementById('grip')!.offsetHeight + document.getElementById('jump')!.offsetHeight;
     const height = Math.ceil(chrome + section.offsetHeight + parseFloat(pad.paddingTop) + parseFloat(pad.paddingBottom)) + 1;
-    this.app.style.setProperty('--sheet-fit', `${height}px`);
+    const next = `${height}px`;
+    if (this.app.style.getPropertyValue('--sheet-fit') !== next) this.app.style.setProperty('--sheet-fit', next);
   }
 
   /** 这一栏的内容变高变矮了（选中了部件、开了「说明」、多出几行）、屏幕转了：抽屉跟着重新定高 */
   private wireFit() {
     if (typeof ResizeObserver !== 'undefined') {
-      const watch = new ResizeObserver(() => this.fit());
+      // 抽屉定高也会改变舞台尺寸，等下一帧再写，避免在同一次尺寸通知里来回改布局。
+      let pending = false;
+      const watch = new ResizeObserver(() => {
+        if (!this.on || this.mode !== 'shape' || pending) return;
+        pending = true;
+        requestAnimationFrame(() => {
+          pending = false;
+          this.fit();
+        });
+      });
       for (const section of this.sections.values()) watch.observe(section);
     }
     window.addEventListener('resize', () => this.fit());
@@ -409,6 +432,7 @@ export class Phone {
   /** 手机上栏目名一排放不下：右边还有的时候那一头淡出去，提示能横着滑 */
   private fadeTabs() {
     const jump = document.getElementById('jump')!;
+    jump.classList.toggle('earlier', jump.scrollLeft > 6);
     jump.classList.toggle('more', jump.scrollLeft + jump.clientWidth < jump.scrollWidth - 6);
   }
 
@@ -496,6 +520,10 @@ export class Phone {
     };
     grip.addEventListener('pointerdown', (e) => {
       if ((e.target as Element).closest('button')) return;
+      if (this.pop === 'tabs') {
+        this.setPop(null);
+        return;
+      }
       start = { y: e.clientY, h: document.querySelector('.panel')!.getBoundingClientRect().height };
       moved = false;
       grip.setPointerCapture(e.pointerId);
@@ -562,7 +590,7 @@ export class Phone {
     });
     const header = document.querySelector('header')!;
     header.addEventListener('click', (e) => {
-      if ((e.target as Element).closest('#btnTour, #btnChangelog, #btnJson, a') && this.pop === 'menu') this.setPop(null);
+      if ((e.target as Element).closest('#btnTour, #btnChangelog, #btnJson, #btnReset, a') && this.pop === 'menu') this.setPop(null);
     });
     // 「载入配置…」：选好文件再关菜单（点的那一下关掉的话，有的内核里选文件的框弹不出来）
     header.addEventListener('change', (e) => {

@@ -6,7 +6,9 @@
  * 基本体写在部件自己的局部坐标里；部件的 pos / quat / scale 是相对父部件的摆放。
  * 乘上 Figure.scale 之后单位是米。
  */
-import type { LegForm } from '../model/spec';
+import type { HeadContact, Join, LegForm } from '../model/spec';
+import type { GridAnatomy } from './anatomy';
+import type { Mark } from '../model/sculpt';
 import type { Stretch } from '../sdf/stretch';
 import { t } from '../i18n';
 import { type Mat3, type Quat, type V3, add, mat3Apply, mat3Mul, mul, quatMul, rotate, scaleAlong } from './vec';
@@ -62,6 +64,8 @@ export interface Ellipsoid extends Mass {
 
 /** 圆台，两端各带一个球：a 端半径 ra，b 端半径 rb */
 export interface Cone extends Mass {
+  /** 人体的肌肉、骨点起伏强度，见 anatomy.ts */
+  anatomy?: number;
   kind: 'cone';
   name: string;
   a: V3;
@@ -90,6 +94,7 @@ export interface Ring {
 
 /** 一摞椭圆截面放样出来的躯干 */
 export interface Loft {
+  anatomy?: { strength: number; shoulderY: number };
   kind: 'loft';
   name: string;
   rings: Ring[];
@@ -111,6 +116,7 @@ export interface Wing {
  * 这块形状自己的坐标就是部件的坐标：原点一般在关节上。
  */
 export interface GridShape extends Mass {
+  anatomy?: GridAnatomy;
   kind: 'grid';
   name: string;
   /** 登记时用的名字，例如 anime/arm */
@@ -161,8 +167,8 @@ export interface GridShape extends Mass {
   shell?: number;
 }
 
-/** 加宽、收窄的一段：见 GridShape.widenX */
-export type WidenBand = [amount: number, from: number, to: number, core: number];
+/** 加宽、收窄的一段。fork 跟随上半身挪动，pair 还要在正中接上左右两份腰的轮廓。 */
+export type WidenBand = [amount: number, from: number, to: number, core: number, space?: 'fork' | 'pair'];
 
 /** 两个人并成一个宽躯干：见 sdf/grids.ts 的 GridUse.twin */
 export interface Twin {
@@ -375,6 +381,15 @@ export interface Graft {
 }
 
 export interface Part {
+  sculpt?: Mark[];
+  /** 智能融合开启时，这个部件的根部和接触面怎么处理 */
+  join?: Join;
+  /** 仅自动接法的独立头之间使用，根部和手工接法不参与。 */
+  headContact?: HeadContact;
+  /** 肢体和躯干的姿势修正。腰胯宽度只在躯干上使用。 */
+  poseCorrect?: { strength: number; girth: number; waist?: number; hips?: number };
+  /** 算权重时已经临时张开的手臂，自动留缝窄一些 */
+  spreadForSkin?: boolean;
   /** 实例名，全身唯一，导出后就是 Blender 里的物体名，例如 Arm_02_L */
   name: string;
   type: PartType;

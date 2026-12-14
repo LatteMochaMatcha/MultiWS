@@ -31,6 +31,17 @@ export function surfaceLocks(mesh: FusedMesh): Uint8Array {
   return locked;
 }
 
+// 跨格时只收住越界的分量，另外两轴还能继续贴近表面。距格面留一点余量，
+// 最后按实际写进网格的单精度坐标复查（大坐标、小格子时舍入也可能跨格）。
+function inCell(x: number, step: number, origin: number, h: number): number {
+  const cell = Math.floor((x - origin) / h);
+  const next = Math.fround(x + step);
+  if (Math.floor((next - origin) / h) === cell) return next;
+  const edge = origin + (step > 0 ? cell + 1 : cell) * h;
+  const near = Math.fround(x + (edge - x) * 0.95);
+  return Math.floor((near - origin) / h) === cell ? near : x;
+}
+
 /**
  * 第 from 到 to（不含）个顶点各自挪回表面以后在哪（每个顶点 3 个数，没挪的照原样）。
  * mesh 是校正之前的网格；plan 是 planBlocks(field, 网格的体素)
@@ -65,12 +76,24 @@ export function surfaceMoves(
     if (g2 < 0.04 || !Number.isFinite(g2)) continue;
     const length = Math.sqrt(g2);
     if ((gx*normals[o]+gy*normals[o+1]+gz*normals[o+2])/length < 0.8) continue;
-    const dx = -d*gx/g2, dy = -d*gy/g2, dz = -d*gz/g2;
-    if (Math.hypot(dx,dy,dz) > h * 0.2) continue;
-    const nx = x+dx, ny = y+dy, nz = z+dz;
-    const sameCell = (a: number,b: number,origin: number) => Math.floor((a-origin)/h) === Math.floor((b-origin)/h);
-    if (!sameCell(x,nx,plan.ox) || !sameCell(y,ny,plan.oy) || !sameCell(z,nz,plan.oz)) continue;
-    if (Math.abs(sample(nx,ny,nz)) > Math.abs(d)) continue;
+    const step = -d/g2;
+    if (Math.abs(step)*length > h * 0.2) continue;
+    let nx = inCell(x, step*gx, plan.ox, h);
+    let ny = inCell(y, step*gy, plan.oy, h);
+    let nz = inCell(z, step*gz, plan.oz, h);
+    const residual = sample(nx,ny,nz);
+    if (!Number.isFinite(residual) || Math.abs(residual) >= Math.abs(d)) continue;
+    // 融合处的距离不一定沿梯度线性变化。残差明显时，用刚才两次采样估算零点；
+    // 不重新求梯度，且只接受仍在原格、总位移受限、误差更小的结果。
+    if (Math.abs(residual) > h * 0.001) {
+      const factor = d / (d - residual);
+      const ax = inCell(x, (nx-x)*factor, plan.ox, h);
+      const ay = inCell(y, (ny-y)*factor, plan.oy, h);
+      const az = inCell(z, (nz-z)*factor, plan.oz, h);
+      if (Math.hypot(ax-x,ay-y,az-z) <= h * 0.2 && Math.abs(sample(ax,ay,az)) < Math.abs(residual)) {
+        nx = ax; ny = ay; nz = az;
+      }
+    }
     const w = o - from * 3;
     p[w] = nx; p[w+1] = ny; p[w+2] = nz;
   }

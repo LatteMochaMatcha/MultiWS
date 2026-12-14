@@ -5,7 +5,7 @@
  * 约定和 character/pose.ts 一样：静止姿势下每根骨骼都不带旋转，只有关节的位置；
  * 一根骨骼的旋转是绕它自己的关节（起点）转，子骨骼跟着走。父骨骼总排在子骨骼前面。
  */
-import { type Mat3, type Quat, type V3, Q_ID, add, mat3Apply, quatConj, quatMat3, quatMul, rotate, sub } from '../geometry/vec';
+import { type Mat3, type Quat, type V3, Q_ID, add, mat3Apply, quatConj, quatEuler, quatMat3, quatMul, rotate, sub } from '../geometry/vec';
 import { quatUnit } from './math';
 
 export interface RigBone {
@@ -17,7 +17,12 @@ export interface RigBone {
   tail: V3;
 }
 
+/** 角色相对自身朝向的前后倾和侧倾，单位为度。水平朝向仍由场景管理。 */
+export interface PoseTilt { x: number; z: number }
+export const tiltQuat = (t?: PoseTilt): Quat => t ? quatEuler(t.x * Math.PI / 180, 0, t.z * Math.PI / 180) : Q_ID;
+
 export interface PoseRig {
+  tilt?: PoseTilt;
   names: string[];
   parent: number[];
   head: V3[];
@@ -81,6 +86,14 @@ export function forward(rig: PoseRig, state: PoseState): Frame {
       pos[j] = add(pos[p], rotate(rot[p], offset));
     }
   }
+  // 整体倾斜在关节求解之后统一应用。以当前胯为支点，多个根也保持相对位置。
+  if (rig.tilt) {
+    const q = tiltQuat(rig.tilt), pivot = pos[rig.hips];
+    for (let j = 0; j < n; j++) {
+      rot[j] = quatMul(q, rot[j]);
+      pos[j] = add(pivot, rotate(q, sub(pos[j], pivot)));
+    }
+  }
   return { rot, pos };
 }
 
@@ -94,13 +107,15 @@ export const tailOf = (rig: PoseRig, frame: Frame, bone: number): V3 => pointOn(
 /** 让第 bone 根骨骼在世界里朝 rot 这个方向：改的是它相对父骨骼的旋转。frame 是改之前算的 */
 export function setWorldRot(rig: PoseRig, state: PoseState, frame: Frame, bone: number, rot: Quat): void {
   const p = rig.parent[bone];
-  state.local[bone] = quatUnit(p >= 0 ? quatMul(quatConj(frame.rot[p]), rot) : rot);
+  const parent = p >= 0 ? frame.rot[p] : tiltQuat(rig.tilt);
+  state.local[bone] = quatUnit(quatMul(quatConj(parent), rot));
 }
 
 /** 让胯在世界里挪 delta（米） */
 export function shiftRoot(rig: PoseRig, state: PoseState, frame: Frame, delta: V3): void {
   const p = rig.parent[rig.hips];
-  state.root = add(state.root, p >= 0 ? rotate(quatConj(frame.rot[p]), delta) : delta);
+  const above = p < 0 ? Q_ID : rig.tilt ? quatMul(quatConj(tiltQuat(rig.tilt)), frame.rot[p]) : frame.rot[p];
+  state.root = add(state.root, rotate(quatConj(above), delta));
 }
 
 /**

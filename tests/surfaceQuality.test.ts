@@ -1,12 +1,27 @@
 import { expect, it } from 'vitest';
 import { buildFigure } from '../src/geometry/layout';
 import { defaultSpec } from '../src/model/spec';
-import { compileField, evalPrims } from '../src/sdf/field';
+import { compileField, evalPrims, fieldAt, fieldFromFunction } from '../src/sdf/field';
 import { fuseParts } from '../src/sdf/fuse';
 import { graftMeshes } from '../src/sdf/graft';
 import { meshField, planBlocks } from '../src/sdf/surfaceNets';
-import { refineSurface } from '../src/sdf/surfaceQuality';
+import { refineSurface, surfaceMoves } from '../src/sdf/surfaceQuality';
 import { useAnimeBody } from './animeBody';
+
+it('斜面贴近格子边界：一个方向到边时，沿另一个方向继续校正且留在本格', () => {
+  const field = fieldFromFunction((x, y) => (x + y - 0.41) / Math.SQRT2, [-1, -1, -1], [1, 1, 1]);
+  const mesh = {
+    positions: new Float32Array([0.01, 0.5, 0.5]),
+    normals: new Float32Array([Math.SQRT1_2, Math.SQRT1_2, 0]),
+    info: { voxel: 1 },
+  };
+  const [x, y, z] = surfaceMoves(field, planBlocks(field, 1), mesh, new Uint8Array(1), 0, 1);
+  expect(x).toBeGreaterThan(0);
+  expect(x).toBeLessThan(0.01);
+  expect(y).toBeLessThan(0.45);
+  expect(z).toBe(0.5);
+  expect(Math.abs(fieldAt(field, x, y, z))).toBeLessThan(0.01);
+});
 
 it('校正二次元素体曲面：误差下降、缝合和权重不变，不翻面、不改拓扑', () => {
   useAnimeBody();

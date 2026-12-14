@@ -7,7 +7,7 @@ import { type BodyCounts, type BodySpec, LEG_LAYOUTS, defaultSpec } from '../src
 import { applyParse, parseDescription } from '../src/parser';
 import { castRay, compileField, fieldAt, fieldFromFunction, smin } from '../src/sdf/field';
 import { VOXEL, fuseParts } from '../src/sdf/fuse';
-import { type FusedMesh, meshField } from '../src/sdf/surfaceNets';
+import { type FusedMesh, evaluateBlock, evaluateBlocks, meshField, planBlocks } from '../src/sdf/surfaceNets';
 import { PartsModel } from '../src/view/partsModel';
 import { useAnimeBody } from './animeBody';
 
@@ -23,6 +23,37 @@ const solo = (prims: Prim[], extra: Partial<Part> = {}): Part => ({
 });
 
 const fieldOf = (parts: Part[], blend = 0, minRadius = 0) => compileField({ parts, scale: 1 }, { blend, minRadius });
+
+it('细长椭球内部的深度不超过最短半径，外部距离和表面位置不变', () => {
+  const field = fieldOf([solo([{ kind: 'ellipsoid', name: 'Muscle', center: [0, 0, 0], radii: [0.04, 0.1, 0.04] }])]);
+  for (const y of [0, 0.001, 0.03, 0.07]) {
+    const d = fieldAt(field, 0, y, 0);
+    expect(d).toBeGreaterThanOrEqual(-0.04);
+    expect(d).toBeLessThan(0);
+  }
+  expect(fieldAt(field, 0, 0.1, 0)).toBeCloseTo(0, 9);
+  expect(fieldAt(field, 0, 0.12, 0)).toBeCloseTo(0.02, 9);
+});
+
+it('相邻四块只算一次共用格点，跳块、乱序也和逐块独算一样', () => {
+  let calls = 0;
+  const field = fieldFromFunction((x, y, z) => {
+    calls++;
+    return z - 0.15 + 0.03 * x + 0.02 * y;
+  }, [0, 0, 0], [1, 1, 1]);
+  const plan = planBlocks(field, 0.1);
+  const row = plan.bx;
+  const blocks = [0, 1, row, row + 1];
+  const batch = evaluateBlocks(field, plan, blocks);
+  expect(calls).toBe(17 * 17 * 9);
+  for (const result of [batch, evaluateBlocks(field, plan, [row + 1, 0, row, 1])]) {
+    const one = new Float32Array(9 ** 3);
+    result.blocks.forEach((b, i) => {
+      evaluateBlock(field, plan, b, one);
+      expect(result.data.subarray(i * one.length, (i + 1) * one.length)).toEqual(one);
+    });
+  }
+});
 
 /** 网格的拓扑体检 */
 function topology(mesh: FusedMesh) {

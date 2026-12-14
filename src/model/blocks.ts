@@ -44,6 +44,7 @@ export const isBlockRoot = (spec: Pick<BodySpec, 'blocks'>, name: string): boole
 /** 要复制的一个部件 */
 export interface BlockSource {
   from: string;
+  seed?: boolean;
   /** 复制出来先挪开多少（见 AddedBlock.shift） */
   shift?: Vec3;
   /**
@@ -69,7 +70,7 @@ export function addBlock(spec: BodySpec, sources: readonly BlockSource[]): { spe
   const names: string[] = [];
   for (const source of sources) {
     const name = cloneRootName(source.from, id);
-    blocks.push({ id, from: source.from, ...(source.shift && { shift: source.shift }), ...(source.piece && { piece: true }) });
+    blocks.push({ id, from: source.from, ...(source.shift && { shift: source.shift }), ...(source.piece && { piece: true }), ...(source.seed && { seed: true }) });
     names.push(name);
     for (const [key, o] of Object.entries(spec.overrides)) {
       if (key === source.from) {
@@ -115,8 +116,12 @@ export function removeBlock(spec: BodySpec, name: string, under: readonly string
     }
   }
   const overrides = Object.fromEntries(Object.entries(spec.overrides).filter(([key]) => !inside(key)));
+  const perLimb = Object.fromEntries(Object.entries(spec.perLimb).filter(([key]) => !inside(key)));
   // 接在这一块上的、这一块自己接出去的缝合一起去掉
-  return dropAttach({ ...spec, blocks: { ...spec.blocks, added: added(spec).filter((b) => !dropped.has(b)) }, overrides }, inside);
+  // 手工块的编号会复用，旧笔迹不能落到之后新长出的部件上。
+  const sculpt = spec.sculpt?.map((s) => ({ ...s, points: s.points.filter((p) => !inside(p.host)) })).filter((s) => s.points.length);
+  return dropAttach({ ...spec, ...(sculpt && { sculpt: sculpt.length ? sculpt : undefined }),
+    blocks: { ...spec.blocks, added: added(spec).filter((b) => !dropped.has(b)) }, overrides, perLimb }, inside);
 }
 
 /**
@@ -126,11 +131,9 @@ export function removeBlock(spec: BodySpec, name: string, under: readonly string
  */
 export function removeBlockAt(spec: BodySpec, figure: Pick<Figure, 'parts'>, name: string): BodySpec {
   const under = blockNames(figure, name);
-  const gone = new Set([name, ...under]);
   const roots = blockRoots(spec);
-  const riders = Object.entries(spec.blocks?.attach ?? {})
-    .filter(([rider, a]) => rider !== name && gone.has(a.to) && roots.has(rider) && figure.parts.some((p) => p.name === rider && isRibcage(p)))
-    .map(([rider]) => rider);
+  // 手工接上去的各层孩子也按叶子到根的顺序清掉，避免断开后在原位重新冒出来。
+  const riders = under.filter((rider) => rider !== name && roots.has(rider)).reverse();
   let out = spec;
   for (const rider of riders) out = removeBlock(out, rider, blockNames(figure, rider));
   return removeBlock(out, name, under);

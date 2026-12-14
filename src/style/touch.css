@@ -1,0 +1,16 @@
+/* 用手指点的屏幕：控件的高度、圆角已经跟着 tokens.css 里的 --ctl 放大到 40 了，这里是剩下几样零碎的 */
+@media (pointer:coarse){
+  .presets{gap:10px}
+  .presets .btn{min-height:44px}
+  .swatches{gap:10px}
+  .swatch{width:34px;height:34px}
+  .pick input{width:44px;height:34px}
+  input[type="checkbox"]{width:20px;height:20px}
+  .detail summary{padding-block:10px}
+  button.chip{min-height:36px;padding-inline:14px}
+  .chips,.tweaked{gap:8px}
+  .picked button{width:36px;height:36px;border-radius:18px}
+  /* 字小于 16px 的输入框，iPhone 一点就会把整页放大 */
+  textarea,select,input[type="text"],input[type="password"],input[type="number"],input:not([type]),.triple input{font-size:16px}
+  .triple input{padding-inline:6px}
+}

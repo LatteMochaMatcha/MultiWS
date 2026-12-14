@@ -121,7 +121,7 @@ export function bodyTools(ctx: ToolContext, adult: boolean): AgentTool[] {
     description:
       'Run the workshop\'s own rule-based parser on a short description (Chinese, English or Japanese), e.g. "三头六臂，九条尾巴" or "4 arms, 2 heads, centaur". ' +
       'mode "replace": every part count not mentioned goes back to its default (use for describing a whole new body). ' +
-      'mode "merge": only the parts the text mentions change (use for "add a pair of wings"). ' +
+      'mode "merge": set the mentioned counts to absolute values. For relative changes, read get_state and use set_body with the new totals. ' +
       'The result lists what changed; if the parser did not recognise something, use set_body instead.',
     parameters: obj({ text: str(), mode: oneOf(['replace', 'merge'] as const) }),
     executionMode: 'sequential',

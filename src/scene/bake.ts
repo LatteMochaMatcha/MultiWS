@@ -37,6 +37,7 @@ import { CharacterModel } from '../view/characterModel';
 import { MATERIALS, MATERIAL_INFO } from '../view/materials';
 import { type BakedMesh, PartsModel } from '../view/partsModel';
 import { WHITE_BLEND } from '../view/posedMeshes';
+import { correctSkin, poseCorrections } from '../rig/poseCorrect';
 
 /** 一块只有形状的网格（米，摆好的样子），OBJ / STL 用 */
 export interface ShapeMesh {
@@ -90,8 +91,8 @@ interface PoseOf {
   matrices: Float64Array;
 }
 function poseOf(spec: BodySpec, skeleton: Skeleton): PoseOf | null {
-  if (!isPosed(spec.posing)) return null;
-  const solver = makeSolver(skeleton.bones);
+  if (!spec.poseTilt && !isPosed(spec.posing)) return null;
+  const solver = makeSolver(skeleton.bones, spec.poseTilt);
   const frame = forward(solver.rig, stateOf(solver, spec.posing));
   return { rig: solver.rig, frame, matrices: poseMatrices(solver.rig, frame) };
 }
@@ -202,6 +203,7 @@ async function bakeFused(spec: BodySpec, target: Figure, options: BakeOptions): 
   if (pose && !exact) {
     if (!skin) throw new Error('no skin');
     skinInPlace(WHITE_BLEND, positions, normals, skin.joints, skin.weights, pose.matrices);
+    correctSkin(poseCorrections(target, rest, pose.matrices), positions, normals, skin.joints, skin.weights);
   }
   const glb: GlbMesh = {
     name: 'OC_BaseMesh',
@@ -251,12 +253,16 @@ function bakeParts(spec: BodySpec, target: Figure, options: BakeOptions): Baked 
   let first = 0;
   let triangles = 0;
   const box = new THREE.Box3();
+  const corrections = pose ? poseCorrections(target, rest, pose.matrices) : [];
   const glb: GlbMesh[] = meshes.map((m) => {
     const n = m.positions.length / 3;
     const j = joints?.slice(first * 4, (first + n) * 4);
     const w = weights?.slice(first * 4, (first + n) * 4);
     first += n;
-    if (pose && j && w) skinInPlace(WHITE_BLEND, m.positions, m.normals, j, w, pose.matrices);
+    if (pose && j && w) {
+      skinInPlace(WHITE_BLEND, m.positions, m.normals, j, w, pose.matrices);
+      correctSkin(corrections, m.positions, m.normals, j, w);
+    }
     boxOf(m.positions, box);
     triangles += m.indices.length / 3;
     return {

@@ -23,6 +23,8 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // 0.4.0 内部有省略 .js 的导入，和浏览器端一样交给 Vite 解析。
+    server: { deps: { inline: ['@material/material-color-utilities'] } },
     // 融合网格的测试要算好几秒：电脑同时在忙别的事（拷大文件之类）时会慢上几倍，默认的 5 秒不够
     testTimeout: 30_000,
   },

@@ -142,6 +142,24 @@ describe('向量工具', () => {
 });
 
 describe('躯干截面', () => {
+  it('长胸腔接短肩线：中间不越过关键尺寸，平直段没有鼓包', () => {
+    const keys = [
+      { y: 1.1, w: 0.11, d: 0.08, z: 0.01 },
+      { y: 1.27, w: 0.16, d: 0.1, z: 0 },
+      { y: 1.44, w: 0.16, d: 0.1, z: 0 },
+      { y: 1.475, w: 0.1, d: 0.065, z: -0.016 },
+    ];
+    const rows = smoothRings(keys);
+    for (const key of keys) expect(ringAt(rows, key.y)).toEqual(key);
+    for (const row of rows) {
+      const i = Math.max(1, keys.findIndex((k) => k.y >= row.y));
+      for (const k of ['w', 'd', 'z'] as const) {
+        expect(row[k]).toBeGreaterThanOrEqual(Math.min(keys[i - 1][k], keys[i][k]));
+        expect(row[k]).toBeLessThanOrEqual(Math.max(keys[i - 1][k], keys[i][k]));
+      }
+    }
+  });
+
   const rings = smoothRings([
     { y: 0, w: 0.1, d: 0.1, z: 0 },
     { y: 0.1, w: 0.2, d: 0.1, z: 0 },
@@ -500,6 +518,15 @@ describe('部件数量', () => {
 });
 
 describe('手臂和胸的排布', () => {
+  it('白模前臂从肘部往外先鼓再收，手腕保持原来的缝合尺寸', () => {
+    const arm = part(figure({}, { pose: 'T' }), 'Arm_01_L');
+    const field = compileField({ parts: [{ ...arm, parent: undefined, pos: [0, 0, 0] }], scale: 1 }, { blend: 0, minRadius: 0 });
+    const radius = (x: number) => 0.15 - castRay(field, [x, 0, 0.15], [0, 0, -1], 0.15);
+    expect(radius(0.36)).toBeGreaterThan(radius(0.28) + 0.003);
+    expect(radius(0.36)).toBeGreaterThan(radius(0.45) + 0.006);
+    expect(radius(0.53)).toBeCloseTo(0.025, 3);
+  });
+
   it('上下排：每多一排，躯干加长一截，身高跟着变高', () => {
     const one = figure();
     const three = figure({ armPairs: 3 });

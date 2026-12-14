@@ -14,8 +14,7 @@
  * 可腿一张开，那里就是两条大腿根之间一道直通到胯底面的深沟。现在多出来的胯上，刀口从髋关节往下 SLIT.joined 才开始，
  * 那一截两条大腿连着，张开时是一片斜坡（2026-11-28 他看过对比图选的）。根部挖出来的槽照样填回去（uncarve.ts）。
  *
- * 只管照权重弯的那种身体（二次元素体，一个肩膀上只有一条手臂、一个上半身）：摆了姿势要重新融合的那几种
- * 腿是另一条路摆的（先跟着胯融合、再抄这张网格的权重搬过去，见 posedFuse.ts），那张网格上没有这道缝，权重对不上。
+ * 摆完要重新融合的身体：一对腿共用根骨骼时，posedFuse.ts 也照这里切开、复原，再把腿搬到摆好的位置。
  *
  * 纯函数，在 Web Worker 和单元测试里都能跑。
  */
@@ -95,16 +94,17 @@ const sampledLeg = (part: Part | undefined): part is Part => !!part && part.type
 
 /**
  * 这副身体上哪几对大腿之间要切开：接在同一根骨骼上、髋关节挨着（中间没有隔着另一条）的两条采样出来的腿。
- * skeleton 是照这些部件建的骨架。前后排自己带着刀（ring.ts），不另切；摆了姿势要重新融合的身体也不切（见文件开头）
+ * skeleton 是照这些部件建的骨架。前后排自己带着刀（ring.ts），不另切。
  */
 export function legSlits(parts: Part[], skeleton: Skeleton): LegSlit[] {
   if (!parts.some(sampledLeg)) return [];
   if (parts.some((part) => part.prims.some((prim) => prim.kind === 'ellipsoid' && prim.parting))) return [];
-  if (refusesPosed({ parts, scale: 1 })) return [];
   const byName = new Map(parts.map((part) => [part.name, part]));
   // 每条采样出来的腿最靠根的那节骨骼（大腿）
   const roots = skeleton.bones.filter((bone) => bone.parent >= 0 && skeleton.bones[bone.parent].part !== bone.part && sampledLeg(byName.get(bone.part)));
   if (roots.length < 2) return [];
+  // 重新融合时，无骨骼的切面跟着第 0 根骨骼。只处理两条腿一起跟着它的情形。
+  if (refusesPosed({ parts, scale: 1 }) && (roots.length !== 2 || roots.some((b) => b.parent !== 0))) return [];
   const xfs = worldTransforms({ parts, scale: 1 });
   const hosts = new Map<string, CompiledField>();
   const slits: LegSlit[] = [];

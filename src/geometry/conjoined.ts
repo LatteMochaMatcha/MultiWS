@@ -21,7 +21,7 @@ import type { BoneHint, Figure, Graft, Part, Prim } from './figure';
 import { nthName, shapeMatrix, worldTransforms } from './figure';
 import { lineUpTurns, uprightFix } from './lieLine';
 import { ringAt } from './torso';
-import { type Mat3, type Quat, type V3, add, cross, dot, len, mat3Apply, mat3Mul, mul, norm, quatBetween, quatEuler, quatMat3, quatMul, rotate, sub } from './vec';
+import { type Mat3, type Quat, type V3, UP, add, cross, dot, len, mat3Apply, mat3Mul, mul, norm, quatBetween, quatConj, quatEuler, quatMat3, quatMul, rotate, sub } from './vec';
 
 export type Conjoin = 'same' | 'opposite';
 /** 连体静止时的姿态：趴着（四只手撑地）、躺着（侧躺，胳膊肘撑着）、站着（下面那个倒立撑地） */
@@ -158,7 +158,7 @@ const ordinal = (name: string): [string, number] => {
 };
 
 /**
- * 一串部件里最低的那一点（部件的单位，Figure.scale 当作 1）：接上去的网格照顶点量，基本体照外接的圆、球量。
+ * 一串部件里最低的那一点（部件的单位，Figure.scale 当作 1）：接上去的网格照顶点量，椭球按竖直方向的投影量。
  * only：只量这几个部件（别的照样算位置）
  */
 export function lowest(all: Part[], only?: ReadonlySet<string>): number {
@@ -170,10 +170,17 @@ export function lowest(all: Part[], only?: ReadonlySet<string>): number {
   for (const part of parts) {
     const xf = xfs.get(part.name)!;
     const shape = shapeMatrix(part);
+    const up = rotate(quatConj(xf.quat), UP);
+    const vertical = shape ? mat3Apply(transpose(shape), up) : up;
     const y = (p: V3) => xf.pos[1] + rotate(xf.quat, shape ? mat3Apply(shape, p) : p)[1] * xf.scale;
     for (const p of part.prims) {
       if (p.kind === 'cone' && !p.cut) low = Math.min(low, y(p.a) - p.ra * xf.scale, y(p.b) - p.rb * xf.scale);
-      else if (p.kind === 'ellipsoid' && !p.cut) low = Math.min(low, y(p.center) - Math.max(...p.radii) * xf.scale);
+      else if (p.kind === 'ellipsoid' && !p.cut) {
+        // 侧躺时前臂几乎水平，拿最长半径当高度会把整个身子架空。
+        const [x, yAxis, z] = p.quat ? rotate(quatConj(p.quat), vertical) : vertical;
+        const extent = Math.hypot(x * p.radii[0], yAxis * p.radii[1], z * p.radii[2]);
+        low = Math.min(low, y(p.center) - extent * xf.scale);
+      }
     }
   }
   return low;
@@ -445,7 +452,7 @@ function bendElbow(part: Part, extra: number): Part {
   const beyond = (p: V3) => dot(sub(p, e), along) > -1e-6;
   const prim = (p: Prim): Prim => {
     if (p.kind === 'grid' && p.bend) return { ...p, bend: [p.bend[0], p.bend[1], p.bend[2] + extra, p.bend[3]] };
-    if (p.kind === 'cone' && p.name === 'Forearm') return { ...p, b: turnAbout(p.b, e, m) };
+    if ((p.kind === 'cone' || p.kind === 'ellipsoid') && /^Forearm/.test(p.name)) return turnPrim(p, e, m);
     if ((p.kind === 'cone' || p.kind === 'ellipsoid') && /^(Palm_|Thumb|Fingers_|Index|Middle|Ring|Little|Foot|Heel)/.test(p.name)) return turnPrim(p, e, m);
     return p;
   };

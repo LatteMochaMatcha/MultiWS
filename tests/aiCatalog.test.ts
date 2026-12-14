@@ -1,7 +1,11 @@
-import type { Api, Model } from '@earendil-works/pi-ai';
+import { createModels, type Api, type Model } from '@earendil-works/pi-ai';
+import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
+import { customModel, customProvider } from '../src/ai/providers';
 import { describe, expect, it } from 'vitest';
-import { listingRequest, mergeModels, readListing } from '../src/ai/catalog';
+import { listingKey, listingRequest, mergeModels, readListing } from '../src/ai/catalog';
 import { trimContext } from '../src/ai/session';
+import { loadSettings, preferredThinking, thinkingKey } from '../src/ai/settings';
+import { thinkingPlan } from '../src/ai/thinking';
 
 const template: Model<Api> = {
   id: 'deepseek-v4-pro',
@@ -63,6 +67,80 @@ describe('各家 /models 的回答', () => {
     expect(listingRequest(template, 'deepseek', 'k').url).toBe('https://api.deepseek.com/models');
     expect(listingRequest({ ...template, api: 'anthropic-messages', baseUrl: 'https://api.anthropic.com' }, 'anthropic', 'k')).toMatchObject({ url: 'https://api.anthropic.com/v1/models?limit=1000', headers: { 'x-api-key': 'k' } });
     expect(listingRequest({ ...template, api: 'anthropic-messages', baseUrl: 'https://openrouter.ai/api' }, 'openrouter', '').url).toBe('https://openrouter.ai/api/v1/models');
+  });
+});
+
+describe('按型号发现思考档位', () => {
+  it('把新型号发现的档位传到 Claude 和兼容接口的请求体，序列化前拦下', async () => {
+    const models = createModels();
+    models.setProvider(anthropicProvider());
+    const custom = { ...loadSettings(), provider: 'custom', customBaseUrl: 'http://127.0.0.1:1/v1', customModel: 'test' };
+    models.setProvider(await customProvider(custom));
+    const payload = async (model: Model<Api>, level: 'high' | 'off') => {
+      const plan = thinkingPlan(model, level);
+      let sent: unknown;
+      await models.completeSimple({ ...model, baseUrl: 'http://127.0.0.1:1' }, {
+        messages: [{ role: 'user', content: 'ok', timestamp: 1 }],
+      }, {
+        apiKey: 'test', reasoning: plan.reasoning, maxRetries: 0,
+        onPayload: (body) => { sent = body; throw new Error('mock'); },
+      });
+      return sent;
+    };
+    const [claude] = mergeModels([], readListing([{
+      id: 'test-claude', capabilities: { effort: { low: { supported: true }, max: { supported: true } } },
+    }]), models.getModel('anthropic', 'claude-opus-5-5')!);
+    expect(await payload(claude, 'high')).toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort: 'max' } });
+    const [chat] = mergeModels([], readListing([{
+      id: 'test-chat', supported_reasoning_levels: [{ effort: 'none' }, { effort: 'high' }],
+    }]), customModel(custom));
+    expect(await payload(chat, 'high')).toMatchObject({ reasoning_effort: 'high' });
+    expect(await payload(chat, 'off')).toMatchObject({ reasoning_effort: 'none' });
+  });
+
+  it('Claude 能力表只采用支持的档位，关闭独立读取，服务商能覆盖过时的 pi 预设', () => {
+    const claude: Model<'anthropic-messages'> = { ...template, api: 'anthropic-messages', compat: {}, thinkingLevelMap: { low: null, high: 'high', max: 'max' } };
+    const effort = { supported: true, low: { supported: true }, medium: { supported: false }, high: { supported: false }, xhigh: { supported: true } };
+    const capabilities = { effort, thinking: { supported: true, types: { disabled: { supported: true } } } };
+    const [m] = mergeModels([claude], readListing([{ id: claude.id, capabilities }]), claude);
+    expect(m.compat).toMatchObject({ forceAdaptiveThinking: true });
+    expect(m.thinkingSource).toBe('provider');
+    expect(thinkingPlan(m, 'high')).toMatchObject({ levels: ['off', 'low', 'xhigh'], reasoning: 'xhigh' });
+  });
+
+  it('兼容接口的档位数组会去重、排序、过滤未知值，不能把只支持思考当作支持全部档位', () => {
+    const [a, b, c] = mergeModels([], readListing([
+      { id: 'custom-a', supported_reasoning_efforts: ['HIGH', 'none', 'low', 'low', 'future'] },
+      { id: 'custom-b', supports_reasoning: true },
+      { id: 'custom-c', capabilities: { reasoning: { levels: [{ level: 'low', supported: false }, { level: 'medium' }] } } },
+    ]), template);
+    expect(thinkingPlan(a, 'low').levels).toEqual(['off', 'low', 'high']);
+    expect(a.thinkingLevelMap?.off).toBe('none');
+    expect(b).toMatchObject({ reasoning: false, thinkingSource: 'unknown' });
+    expect(thinkingPlan(c, 'low').levels).toEqual(['medium']);
+  });
+
+  it('Gemini 有布尔值时保留已知型号的档位表；明确不支持时禁用；新型号按系列回退', () => {
+    const google: Model<'google-generative-ai'> = { ...template, id: 'gemini-pro-latest', api: 'google-generative-ai', compat: undefined, thinkingLevelMap: { medium: null } };
+    const [a, b, c] = mergeModels([google], readListing({ models: [
+      { name: 'models/gemini-pro-latest', thinking: true },
+      { name: 'models/gemini-3.1-pro', thinking: false },
+      { name: 'models/gemini-3.1-flash-preview', thinking: true },
+    ] }), google);
+    expect(thinkingPlan(a, 'low').levels).toEqual(['low', 'high']);
+    expect(b.reasoning).toBe(false);
+    expect(c.thinkingSource).toBe('family');
+    expect(thinkingPlan(c, 'off').levels).toEqual(['minimal', 'low', 'medium', 'high']);
+  });
+
+  it('各服务商、型号和自定义地址分别记忆，旧的通用设置仍是首次选择的偏好', () => {
+    const s = { ...loadSettings(), provider: 'custom', customBaseUrl: 'https://a.example/v1/', thinking: 'low' as const };
+    const saved = { ...s, thinkingFor: { [thinkingKey(s, 'one')]: 'high' as const } };
+    expect(preferredThinking(saved, 'one')).toBe('high');
+    expect(preferredThinking(saved, 'two')).toBe('low');
+    expect(preferredThinking({ ...saved, customBaseUrl: 'https://b.example/v1' }, 'one')).toBe('low');
+    expect(preferredThinking({ ...saved, provider: 'google' }, 'one')).toBe('low');
+    expect(listingKey('custom', s.customBaseUrl)).not.toBe(listingKey('custom', 'https://b.example/v1'));
   });
 });
 

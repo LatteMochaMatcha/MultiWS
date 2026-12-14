@@ -510,6 +510,30 @@ describe('好几个上半身', () => {
     }
   });
 
+  it('双上半身拉长小腹后，胯顶和腰根的重叠段前后、两侧都没有横台阶', () => {
+    useAnimeBody();
+    // 12 月 14 日问题单：原先外侧在腰根下沿一步跳出约 16 毫米。
+    const shape = { ...defaultSpec().shape, height: 1.98, build: 1.1, torso: 1.24, bust: 2.09, thighs: 1.45, armLength: 1.6, legLength: 1.2 };
+    const f = buildFigure(make({ torsos: 2 }, { bodyStyle: 'anime', shape, blend: 0.02 }));
+    const pelvis = part(f, 'Torso');
+    const split = (pelvis.prims[0] as { clipAbove?: number }).clipAbove! + pelvis.pos[1];
+    const field = compileField({ scale: 1, parts: f.parts.filter((p) => p.type === 'torso') }, { blend: 0.02 });
+    const profile = (x: number, z: number, dx: number, dz: number) => {
+      const at = (mm: number) => castRay(field, [x, split + mm / 1000, z], [dx, 0, dz], 1);
+      let last = at(-18);
+      expect(last).toBeLessThan(1);
+      for (let mm = -17; mm <= 8; mm++) {
+        const next = at(mm);
+        expect(Math.abs(next - last), `x=${x} z=${z} 高度差 ${mm} mm`).toBeLessThan(0.002);
+        last = next;
+      }
+    };
+    for (const side of [1, -1]) {
+      profile(side, 0.01, -side, 0);
+      for (const x of [0, 0.04, 0.08, 0.11]) profile(x, side, 0, -side);
+    }
+  });
+
   it('二次元素体两个上半身直立并排：胯顶往上两个肚子挤在一起，正中一道浅沟（不是一直凹到侧面），胯里还是一整块，外侧在接口处不起台阶', () => {
     useAnimeBody();
     for (const shape of [{}, { waist: 1.16, hips: 1.28 }]) {

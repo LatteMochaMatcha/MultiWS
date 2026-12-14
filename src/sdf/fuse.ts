@@ -60,7 +60,7 @@ export interface Staged<T> {
   refine?: { rough(memo?: BlockMemo): FusedMesh; polish(mesh: FusedMesh, moved: Float32Array): T };
 }
 
-export function stageParts(parts: Part[], options: FuseOptions): Staged<FusedMesh> {
+export function stageParts(parts: Part[], options: FuseOptions, hipPose?: PoseMatrices): Staged<FusedMesh> {
   // 细长的东西（角尖、尾尖、耳尖）至少留一个体素那么粗的半径，不然取出来的网格会一节一节的
   const figure = { parts, scale: 1 };
   const shape = { blend: options.blend, minRadius: options.voxel };
@@ -89,7 +89,7 @@ export function stageParts(parts: Part[], options: FuseOptions): Staged<FusedMes
       refine: { rough: finish, polish: (mesh, moved) => settleSurface(mesh, moved, surfaceLocks(mesh), performance.now()) },
     };
   }
-  const field = compilePosedField(figure, shape, pose, always);
+  const field = compilePosedField(figure, shape, pose, always, hipPose);
   const finish = (memo: BlockMemo = {}) => {
     const first = { loose: [] as number[] };
     let best = graftMeshes(meshField(field, voxel, memo), parts, voxel, pose, first);
@@ -104,7 +104,7 @@ export function stageParts(parts: Part[], options: FuseOptions): Staged<FusedMes
       const list: Room[] = [...always, ...rooms.map((room, i) => ({ ...room, carve: first.loose.includes(i), soft }))];
       // 不许挖的部件：要挖的那几处也护着它们
       for (const room of rooms.filter((_, i) => first.loose.includes(i))) for (const part of keep) list.push({ ...room, part, carve: false, soft });
-      const carved = compilePosedField(figure, shape, pose, list);
+      const carved = compilePosedField(figure, shape, pose, list, hipPose);
       const report = { loose: [] as number[] };
       // 几遍的场只在挖开的那几处附近不一样：别处的小块照抄第一遍的值
       const mesh = graftMeshes(meshField(carved, voxel, memo), parts, voxel, pose, report);

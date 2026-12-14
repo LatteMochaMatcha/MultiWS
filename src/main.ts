@@ -2,7 +2,7 @@
 import './polyfill';
 import './style.css';
 import { type Lang, LANG, LANGS, setLang, t, tk, translatePage, variants } from './i18n';
-import { Box3, Group, Matrix4, type Mesh, Plane, Raycaster, Vector2, Vector3 } from 'three';
+import { Box3, Group, Matrix3, Matrix4, type Mesh, Plane, Raycaster, Vector2, Vector3 } from 'three';
 import { TORSO_CREDIT, animeGrid, animeReady, loadAnimeBody } from './anime/body';
 import { FOOT_CREDIT } from './anime/foot';
 import { chuTorsoReady, loadChuTorso } from './anime/chuTorso';
@@ -23,10 +23,10 @@ import { type TweakedCharacter, characterPartAt, characterPartGlow, characterPar
 import { describeClashes, findClashes } from './geometry/clash';
 import { SOCKET_FOR, nearestSocket } from './geometry/sockets';
 import { type Figure, type FigureMetrics, type Part, type PartType, nthName, worldTransforms } from './geometry/figure';
-import { buildFigure } from './geometry/layout';
+import { buildFigure, canSetJoin } from './geometry/layout';
 import { isTrunkGhost, wantsTrunk } from './geometry/trunk';
 import { type PartFrame, deletable, partFrame } from './geometry/tweak';
-import { type Quat, type V3, Q_ID, UP, len, norm, quatBetween, quatConj, quatEuler, quatMul, rotate, sub } from './geometry/vec';
+import { type Quat, type V3, Q_ID, UP, add, len, norm, quatBetween, quatConj, quatEuler, quatMul, rotate, sub } from './geometry/vec';
 import { cleanFileName, inAndroidShell, saveBlob, saveText } from './io/download';
 import { exportGlb } from './io/exportGlb';
 import { OfflineError } from './io/fetchFile';
@@ -86,6 +86,9 @@ import {
 import { SNAP_NEAR, attachParts, attachedTo, canAttach, detachParts, isAttachable, placedSockets } from './model/attach';
 import { PELVIS, RIBCAGE, addBlock, canCopy, canSplitTorso, copyShift, isBlockRoot, removeBlockAt, setSplitTorso, torsoSplit } from './model/blocks';
 import { labelSplitTorso, labelTrunk, partLabel } from './model/partLabel';
+import { type GrowthKind, branchNames, canBranch, copyBranch, growAt } from './model/growth';
+import { partTree } from './view/partTree';
+import { sculptPanel } from './view/sculptPanel';
 import { chuRefit } from './model/chu';
 import { PRESETS, applyPreset, styledPreset } from './model/presets';
 import {
@@ -163,6 +166,7 @@ import {
   chestPlan,
   perHip,
   MESH_MODES,
+  JOINS,
   OVERRIDE_LIMITS,
   POSES,
   SHAPE_DEFS,
@@ -205,7 +209,12 @@ import {
   withCurl,
   withSpread,
 } from './pose/fingers';
-import { type Handle, type HandleGroup, HANDLE_GROUPS, buildHandles } from './pose/handles';
+import { type Handle, type HandleGroup, HANDLE_GROUPS } from './pose/handles';
+import { DetailSettings, copyLimb, detailHandles, finishDetail, limbLocks, limbOwners, pivotOffset, setAngle, visibleDetail } from './pose/detail';
+import { poseDetailPanel } from './view/poseDetail';
+import { prepareAvoidance } from './pose/avoid';
+import { balanceOf, balanceStance } from './pose/support';
+import { SupportOverlay } from './view/supportOverlay';
 import { flagButton, flagIcon } from './view/flagIcons';
 import { type BodyDist, clearArms } from './pose/clear';
 import { rootReach, settleCollars } from './pose/collar';
@@ -222,6 +231,7 @@ import { type Frame, type PoseRig, type PoseState, type RigBone, cloneState, for
 import { type Pin, capturePins, dragAim, dragBend, dragBody, dragReach, plantFeet, turnBone, turnSpine } from './pose/solve';
 import { type Solver, makeSolver, mirrorState, posingOf, stateOf } from './pose/solver';
 import { type Skeleton, buildSkeleton } from './rig/skeleton';
+import { correctSkin, poseCorrections } from './rig/poseCorrect';
 import { bindPartGrafts, skinVertices } from './rig/skin';
 import { type HairShape, hairReady, loadHairShape } from './hair/shapes';
 import { compileField, fieldAt } from './sdf/field';
@@ -238,13 +248,15 @@ import { MATERIAL_INFO } from './view/materials';
 import { type BakedMesh, PartsModel, disposeTree } from './view/partsModel';
 import { installChangelog } from './view/changelog';
 import { PHONE_QUERY, Phone, jumpLabel } from './view/phone';
+import { installSchemePicker, syncSchemeTheme } from './view/scheme';
+import { installSliderBoxes } from './view/sliderBox';
 import { PoseHandles } from './view/poseHandles';
 import { type RefSlot, REF_SLOTS, ReferenceImages, loadPicture } from './view/references';
 import { Tour } from './view/tour';
 import { type SkinSource, FlatParts, PosedMeshes, WHITE_BLEND } from './view/posedMeshes';
 import { type CameraState, type ViewName, VIEW_DEFAULTS, VIEW_LIMITS, Viewport } from './view/viewport';
 import { installUpdateUi } from './update/ui';
-import { installDiag, installDiagRow, noteProblem, watchViewport } from './view/diag';
+import { SAFE_GL, installDiag, installDiagRow, noteProblem, watchViewport } from './view/diag';
 import { droppedFiles } from './view/dropFiles';
 import { PropsPanel, propLabel } from './view/propsPanel';
 import { propGlbParts, propTriangles, propWorldShapes } from './io/propFiles';
@@ -258,6 +270,8 @@ import { PROP_KINDS, PROP_SIZE, type SceneProp, canMoveProp, propOf, propPoint }
 import { holdFrozen, setWholeFreeze } from './model/freeze';
 import { boneRegion, isLocked, lockedRegions, setPoseLock } from './model/poseLock';
 import { guardPosing } from './pose/guard';
+import { type Axis, type MoveAxis, type PlacementValue, type WholeTool, changePlacement, moveAnchors, turnWhole, wholeMove } from './scene/wholeMove';
+import { wholeNumbers } from './view/wholeNumbers';
 import { BODY_LINK, type PropLink, dropLink, isLimbPart, linkOf, linkPoint, liveLinks, putDown, sameLinks, setLink, turnLink, withCarry, withGrip } from './model/links';
 import { type Carrier, carrierIn, carryLoops, placeCarried, samePose } from './scene/carry';
 import { type GripWay, type HoldTarget, barGripWay, chestBone, flipGrip, followPlace, grabLink, holdPosing, holdState, holdTargets, linkTo, nearestSolid, rideLink, sceneRot, snapReach, swingReach, topUnder } from './scene/follow';
@@ -293,7 +307,7 @@ const BODY_LABEL: Record<BodyStyle, string> = { mannequin: t('白模人台'), an
 const FIXED_SHAPES: Record<BodyStyle, ReadonlySet<ShapeDef['key']>> = {
   mannequin: new Set(['torso']),
   anime: new Set(),
-  character: new Set(['build', 'thighs', 'torso']),
+  character: new Set(['build', 'anatomy', 'poseCorrect', 'thighs', 'torso']),
 };
 const BODY_NOTE: Record<BodyStyle, string> = {
   mannequin: '',
@@ -602,6 +616,7 @@ const canStep = (side: EditSide, back: boolean) =>
   side === 'figure' ? (back ? history.canUndo : history.canRedo) : back ? propsPanel.canUndo : propsPanel.canRedo;
 /** 往回（或往前）走一步：照记下的先后挑是哪一边；那一边已经没得走了（换过角色、换过场景）就看下一个，都没有就哪边有走哪边 */
 function stepEdit(back: boolean) {
+  if (placing?.part === 'body') return;
   const from = back ? editOrder : redoOrder;
   let side = from.pop();
   while (side && !canStep(side, back)) side = from.pop();
@@ -1523,6 +1538,46 @@ const syncMesh = buildSeg($('segMesh'), MESH_MODES, (v) => MESH_LABEL[v], (meshM
   commit();
 });
 
+const smartInput = $<HTMLInputElement>('smartFusion');
+const contactInput = $<HTMLInputElement>('headContact');
+contactInput.addEventListener('change', () => {
+  spec = { ...spec, headContact: { ...spec.headContact, enabled: contactInput.checked } };
+  commit();
+});
+const contactSliders = (['softness', 'contour', 'groove'] as const).map((key) => {
+  const input = $<HTMLInputElement>(`s-${key}`);
+  const output = $(`o-${key}`);
+  input.addEventListener('input', () => {
+    spec = { ...spec, headContact: { ...spec.headContact, [key]: Number(input.value) } };
+    commit(`headContact-${key}`);
+  });
+  input.addEventListener('change', () => history.seal());
+  return () => {
+    input.value = String(spec.headContact[key]);
+    output.textContent = `${input.value}%`;
+  };
+});
+smartInput.addEventListener('change', () => {
+  spec = { ...spec, smartFusion: smartInput.checked };
+  commit();
+});
+const joinLabels = { auto: t('自动判断'), root: t('只融根部'), gap: t('加强留缝'), full: t('全段融合') };
+const joinNotes = {
+  auto: t('按相邻关节的间距调整圆角，在远离根部的接触处留细缝。'),
+  root: t('只在关节周围加圆角，远处相交时仍会连在一起。'),
+  gap: t('轻微接触时多留一点空隙。穿插过深时，请挪开部件。'),
+  full: t('整个部件都可与其他部位融合，适合有意连在一起的造型。'),
+};
+const syncJoin = buildSeg($('segJoin'), JOINS, (v) => joinLabels[v], (join) => {
+  if (!selected || spec.wholeFreeze || !spec.smartFusion || spec.meshMode !== 'fused' || !figure) return;
+  // 只镜像接法，不覆盖另一侧已有的位置、旋转和大小。
+  const twin = mirrorFor(selected) ? mirrorName(selected) : null;
+  for (const name of [selected, twin]) {
+    if (name && figure.parts.some((p) => p.name === name && canSetJoin(p))) spec = setOverride(spec, name, { join });
+  }
+  commit();
+});
+
 /** 融合圆角：界面上按厘米显示 */
 const blendInput = $<HTMLInputElement>('s-blend');
 blendInput.min = String(BLEND.min * 100);
@@ -1533,15 +1588,24 @@ blendInput.addEventListener('input', () => {
   commit('blend');
 });
 blendInput.addEventListener('change', () => history.seal());
+/** 平时显示 least 位小数；在数字框里打了更细的数（最多两位）就照两位显示 */
+const upTo2 = (v: number, least: number) => (Number(v.toFixed(2)) === Number(v.toFixed(least)) ? v.toFixed(least) : v.toFixed(2));
 function syncBlend() {
+  smartInput.checked = spec.smartFusion;
+  smartInput.disabled = spec.meshMode !== 'fused' || spec.bodyStyle === 'character' || !!frozenTip();
+  $('smartNote').hidden = !smartInput.checked || smartInput.disabled;
+  $('headContactRow').hidden = !smartInput.checked || smartInput.disabled || ringActive(spec);
+  contactInput.checked = spec.headContact.enabled;
+  $('headContactSettings').hidden = !contactInput.checked;
+  for (const sync of contactSliders) sync();
   const cm = spec.blend * 100;
   if (Math.abs(Number(blendInput.value) - cm) > 1e-6) blendInput.value = String(cm);
   blendInput.disabled = spec.meshMode !== 'fused';
-  $('o-blend').textContent = `${cm.toFixed(1)} cm`;
+  $('o-blend').textContent = `${upTo2(cm, 1)} cm`;
 }
 
 const shapeText = (d: ShapeDef, v: number) =>
-  d.key === 'height' ? `${v.toFixed(2)} m` : d.key === 'headRatio' ? v.toFixed(1) : v.toFixed(2);
+  d.key === 'height' ? `${v.toFixed(2)} m` : d.key === 'headRatio' ? upTo2(v, 1) : v.toFixed(2);
 
 /**
  * 一个体型滑块。只管一个部件的那几个（胸部大小、手臂长短、腿长短、尾巴、阴茎）摆两处：「体型」里一份，
@@ -1583,7 +1647,8 @@ function shapeSlider(d: ShapeDef, host: HTMLElement, id: string, inCard: boolean
     const fixed = FIXED_SHAPES[spec.bodyStyle].has(d.key) || tip !== null;
     input.disabled = fixed;
     row.classList.toggle('off', fixed);
-    row.title = tip ?? '';
+    row.title = tip ?? (d.key === 'anatomy' ? t('向右拖，加深锁骨、肩胛、腹肌和四肢的起伏。只对白模人台和二次元素体有效。')
+      : d.key === 'poseCorrect' ? t('摆姿势时，随弯腰、转腰、抬臂、弯肘、下蹲和手掌撑地调整肌肉与关节轮廓。') : '');
     if (d.key === 'penisSize') row.hidden = !adultShown() || spec.counts.penises === 0;
     if (!inCard) return;
     // 卡片里的那一份：没有这个部件就不出
@@ -1850,10 +1915,23 @@ try {
   // 读不到就跟随系统
 }
 
+const syncThemeSeg = buildSeg($('segTheme'), THEMES, (v) => THEME_LABEL[v], (picked) => {
+  theme = picked;
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // 存不了也照样切换
+  }
+  applyTheme();
+});
+installSchemePicker($('schemeSwatches'));
+
 function applyTheme() {
   if (theme === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
-  $('btnTheme').textContent = t('主题：{name}', { name: THEME_LABEL[theme] });
+  // 别的几套配色的深色要靠 <html> 上的记号，见 view/scheme.ts
+  syncSchemeTheme(theme);
+  syncThemeSeg(theme, true);
 }
 
 const langPick = $<HTMLSelectElement>('lang');
@@ -1862,16 +1940,6 @@ langPick.value = LANG;
 langPick.addEventListener('change', () => {
   save();
   setLang(langPick.value as Lang);
-});
-
-$('btnTheme').addEventListener('click', () => {
-  theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
-  try {
-    localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    // 存不了也照样切换
-  }
-  applyTheme();
 });
 
 /* ---------------- 3D 视图 ---------------- */
@@ -1895,12 +1963,14 @@ let characterBase: { key: string; bust: number; build: CharacterBuild } | null =
 let characterVersion = 0;
 /** 骨架的示意线，点「骨骼」按钮才显示 */
 const bones = new BoneOverlay();
+const supportOverlay = new SupportOverlay();
 /** 接口的小圆点：挑「接到哪」的时候、勾着「吸到接口上」拖着部件的时候显示（见 syncSockets） */
 const socketDots = new SocketOverlay();
 let showBones = false;
 let viewport: Viewport | null = null;
 /** 点选、选中高亮和操纵杆 */
 let gizmo: Gizmo | null = null;
+let brush: ReturnType<typeof sculptPanel> | undefined;
 /** 分部件模式摆姿势时显示的那一组能弯的网格 */
 const flatParts = new FlatParts();
 /** 摆姿势时关节上的圆点和旋转环 */
@@ -1914,6 +1984,7 @@ try {
   viewport = new Viewport($('stage'));
   viewport.scene.add(live, sceneView.root);
   viewport.overlay.add(bones.root);
+  viewport.overlay.add(supportOverlay.root);
   viewport.overlay.add(socketDots.root);
   gizmo = new Gizmo(viewport);
   poseHandles = new PoseHandles(viewport);
@@ -2411,6 +2482,7 @@ fused.onUpdate = (stats) => {
   fusedStats = stats;
   if (spec.meshMode !== 'fused' || character) return;
   if (fused.caughtUp) releaseLive();
+  if (brush?.active) fused.showMask(true);
   showBounds(stats.box);
   showFused();
   // 摆姿势时：新的网格（和它的权重）到了，把姿势套上去
@@ -2726,7 +2798,7 @@ function showCharacter(): boolean {
 function bodyKeyOf(): string {
   const style = spec.hair.style;
   return JSON.stringify([
-    { ...spec, posing: null },
+    { ...spec, posing: null, poseTilt: null },
     mode,
     animeReady(),
     Boolean(characterSource(spec.character)),
@@ -2847,6 +2919,9 @@ let multiPick = false;
 let pendingPicks: string[] | null = null;
 /** 正在等着点「接到哪个部件上」（见 btnTweakAttach）：要接的那几个部件；没在等是 null */
 let attaching: string[] | null = null;
+/** 等下一次点中表面。换角色或设定后作废，防止点到旧模型。 */
+let growing: BodySpec | null = null;
+let pickNormal: V3 | null = null;
 /** 上一次「接到…」没接上的原因，显示在面板的说明里，换了选中的部件就清掉 */
 let attachNote = '';
 /** 多选时一起转、一起缩放是不是像一整块（都绕操纵杆所在的那个部件）；不是的话各自绕自己的关节 */
@@ -2913,7 +2988,7 @@ function mirrorFor(name: string): boolean {
 
 /** name 是不是长在 ancestor 上（往上数任何一层） */
 function isUnder(name: string, ancestor: string): boolean {
-  for (let up = parentOfPart(name), guard = 0; up !== undefined && guard < 32; up = parentOfPart(up), guard++) if (up === ancestor) return true;
+  for (let up = parentOfPart(name), guard = 0; up !== undefined && guard < (figure?.parts.length ?? 32); up = parentOfPart(up), guard++) if (up === ancestor) return true;
   return false;
 }
 
@@ -2946,7 +3021,7 @@ function applyTweak(patch: PartOverride, key?: string, delta?: TweakDelta, from?
 /** 操纵杆摆在哪个部件上：最后选的那个；它的父部件也选中了，就摆在父部件上（子部件跟着父部件动） */
 function anchorOf(names: readonly string[]): string | null {
   let anchor = names[names.length - 1] ?? null;
-  for (let up = anchor ? parentOfPart(anchor) : undefined, guard = 0; up !== undefined && guard < 32; up = parentOfPart(up), guard++) {
+  for (let up = anchor ? parentOfPart(anchor) : undefined, guard = 0; up !== undefined && guard < (figure?.parts.length ?? 32); up = parentOfPart(up), guard++) {
     if (names.includes(up)) anchor = up;
   }
   return anchor;
@@ -2954,12 +3029,17 @@ function anchorOf(names: readonly string[]): string | null {
 
 /** 换选中的部件（一个或好几个） */
 function setPicks(next: string[]) {
+  if (next.length) brush?.stop();
   // 整个角色冻结着：部件选不了（选了就有操纵杆、卡片里的滑块）
   if (spec.wholeFreeze && next.length) {
     setStatus(t(WHOLE_FROZEN_TIP), true);
     next = [];
   }
   pendingPicks = null;
+  if (growing) {
+    growing = null;
+    renderGrowth();
+  }
   attaching = null;
   attachNote = '';
   const anchor = anchorOf(next);
@@ -3286,6 +3366,95 @@ btnTweakCopy.addEventListener('click', () => {
   commit();
 });
 
+/* ---- 点中表面生长，或从结构树操作整条分支 ---- */
+const growKind = $<HTMLSelectElement>('growKind');
+const growPair = $<HTMLInputElement>('growPair');
+const btnGrow = $<HTMLButtonElement>('btnGrow');
+const branchTools = $<HTMLDetailsElement>('branchTools');
+const branchSelect = $<HTMLButtonElement>('btnBranchSelect');
+const branchCopy = $<HTMLButtonElement>('btnBranchCopy');
+const branchMirror = $<HTMLButtonElement>('btnBranchMirror');
+const growthLabels: Record<GrowthKind, string> = {
+  arm: t('手臂'), hand: t('手'), leg: t('腿'), calf: t('小腿'), head: t('头'), tail: t('尾巴'), wing: t('翅膀'), upper: t('胸腔@@躯干分成两块时上面那块'),
+};
+for (const [kind, label] of Object.entries(growthLabels)) growKind.add(new Option(label, kind));
+
+function finishGrowth(made: ReturnType<typeof growAt>) {
+  growing = null;
+  if (!made) {
+    renderGrowth();
+    setStatus(t('这里无法添加该部件，请换个位置或部件再试。'), true);
+    return;
+  }
+  propsPanel.select(null);
+  history.seal();
+  pendingPicks = made.names;
+  spec = made.spec;
+  commit();
+}
+
+const drawTree = partTree($('partTree'), partLabel, (name, add) => {
+  if (attaching) finishAttach(name);
+  else if (add) togglePick(name);
+  else pickPartName(name);
+}, (name, target) => {
+  if (!figure || spec.wholeFreeze || attaching || growing) return;
+  if (!canAttach(figure.parts, name, target)) {
+    setStatus(t('接不上「{name}」：不能接到自己、或者长在自己上面的部件上。', { name: partLabel(target) }), true);
+    return;
+  }
+  const moved = attachParts(spec, [name], target);
+  finishGrowth(moved.attached.length ? { spec: moved.spec, names: moved.attached } : null);
+});
+
+function renderGrowth() {
+  if (growing !== spec || !figure || spec.wholeFreeze) growing = null;
+  $('growthTools').hidden = !figure || spec.bodyStyle === 'character';
+  if (!figure || spec.bodyStyle === 'character') return;
+  const splitFirst = growKind.value === 'upper' && !torsoSplit(spec);
+  btnGrow.disabled = !!spec.wholeFreeze || splitFirst || !gizmo;
+  btnGrow.textContent = growing ? t('取消生长') : t('点选生长');
+  btnGrow.setAttribute('aria-pressed', String(!!growing));
+  $('growNote').hidden = !splitFirst && !growing;
+  $('growNote').textContent = splitFirst
+    ? t('先选中单个躯干，点「分成胸腔和胯」，再添加上半身。')
+    : t('点模型表面长出部件。点空白处或按 Esc 取消。');
+  if (!branchTools.open) return;
+  const part = figure.parts.find((p) => p.name === selected);
+  const busy = !!spec.wholeFreeze || !!attaching || !!growing;
+  branchSelect.disabled = busy || !part;
+  branchCopy.disabled = branchMirror.disabled = busy || !part || picks.length !== 1 || !canBranch(figure, part);
+  drawTree(figure.parts.filter((p) => !isTrunkGhost(p)).map((p) => ({
+    name: p.name, parent: p.parent, draggable: !busy && isAttachable(p),
+  })), picks);
+}
+
+branchTools.addEventListener('toggle', renderGrowth);
+growKind.addEventListener('change', () => {
+  growing = null;
+  renderGrowth();
+});
+btnGrow.addEventListener('click', () => {
+  brush?.stop();
+  if (growing) growing = null;
+  else {
+    if (attaching) finishAttach(null);
+    select(null);
+    propsPanel.select(null);
+    reveal('tweak');
+    growing = spec;
+  }
+  renderGrowth();
+});
+branchSelect.addEventListener('click', () => {
+  if (!selected || !figure) return;
+  const names = new Set(branchNames(figure, selected));
+  setPicks([...tweakable().map((p) => p.name).filter((n) => names.has(n) && n !== selected), selected]);
+});
+for (const button of [branchCopy, branchMirror]) button.addEventListener('click', () => {
+  if (selected && picks.length === 1) finishGrowth(copyBranch(spec, selected, button === branchMirror));
+});
+
 const btnTweakReset = $<HTMLButtonElement>('btnTweakReset');
 btnTweakReset.addEventListener('click', () => {
   if (!selected) return;
@@ -3374,6 +3543,8 @@ function tweakable(): readonly { name: string; type: PartType }[] {
 const TWEAKED_FOLD = 12;
 const tweakedOpen = { removed: false, changed: false };
 function renderTweak() {
+  brush?.sync();
+  renderGrowth();
   const names = tweakable().map((p) => p.name);
   const key = names.map((n) => (activeOverrides(spec)[n] ? `${n}*` : n)).join('|');
   if (key !== partListKey) {
@@ -3390,6 +3561,13 @@ function renderTweak() {
   const part = selected ? tweakable().find((p) => p.name === selected) : undefined;
   const many = picks.length > 1;
   $('tweakBody').hidden = !part;
+  const target = figure?.parts.find((p) => p.name === selected);
+  $('tweakJoin').hidden = !target || many || !spec.smartFusion || spec.meshMode !== 'fused' || !canSetJoin(target);
+  if (target && !$('tweakJoin').hidden) {
+    const join = spec.overrides[target.name]?.join ?? 'auto';
+    syncJoin(join, !frozenTip());
+    $('joinNote').textContent = joinNotes[join];
+  }
   // 多选时列出选中的都有谁：点名字把它从里面去掉
   const picksHost = $('tweakPicks');
   picksHost.hidden = !many;
@@ -3576,6 +3754,7 @@ function syncTweak() {
 
 /** 屏幕上的一条射线点中了哪个部件 */
 function pickPart(ray: Raycaster): string | null {
+  pickNormal = null;
   if (tweaked && character) {
     // 成品角色：看点中的那一点离哪个部件的顶点最近
     const hit = ray.intersectObject(characterModel.root, true)[0];
@@ -3587,6 +3766,11 @@ function pickPart(ray: Raycaster): string | null {
   const hit = ray.intersectObject(isFused ? fused.root : model.root, true)[0];
   if (!hit) return null;
   pickPoint = [hit.point.x, hit.point.y, hit.point.z];
+  if (growing && hit.face) {
+    const normal = hit.face.normal.clone().applyNormalMatrix(new Matrix3().getNormalMatrix(hit.object.matrixWorld));
+    if (normal.dot(ray.ray.direction) > 0) normal.negate();
+    pickNormal = [normal.x, normal.y, normal.z];
+  }
   // 分部件模式、以及融合模式下的眼睛：点中的物体就是部件
   if (!isFused || hit.object.name !== 'Body') return hit.object.name || null;
   // 融合模式下身体是一整块：看这一点离哪个部件最近
@@ -3604,6 +3788,15 @@ if (gizmo) {
   gizmo.onPick = (name, add) => {
     // 这一下点中的是道具（见 release）：身体上的部件不动
     if (clickTaken) return;
+    if (growing) {
+      if (growing === spec && name && pickPoint && pickNormal) {
+        finishGrowth(growAt(spec, growKind.value as GrowthKind, { host: name, point: pickPoint, normal: pickNormal }, growPair.checked));
+      } else {
+        growing = null;
+        renderGrowth();
+      }
+      return;
+    }
     // 正等着点「接到哪个部件上」：这一下点的是目标（点在空白处就是不接了）
     if (attaching) {
       finishAttach(name, name ? pickPoint : null);
@@ -3647,6 +3840,11 @@ if (gizmo) {
 
 window.addEventListener('keydown', (e) => {
   const target = e.target;
+  if (e.key === 'Escape' && movingWhole) {
+    e.preventDefault();
+    setWholeMove(false);
+    return;
+  }
   // 在文字框、数字框里时，Ctrl+Z 留给浏览器自己撤销输入
   const typing =
     target instanceof HTMLTextAreaElement ||
@@ -3666,12 +3864,16 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   // 选中了道具：W / E / R 换操纵杆、Delete 删除、Esc 取消选择（见 view/propsPanel.ts）
-  if (!typing && !e.altKey && !e.shiftKey && !e.repeat && !attaching && propsPanel.key(e)) {
+  if (!typing && !e.altKey && !e.shiftKey && !e.repeat && !attaching && !growing && propsPanel.key(e)) {
     e.preventDefault();
     return;
   }
   if (e.key === 'Escape') {
-    if (attaching) finishAttach(null);
+    if (brush?.active) brush.stop();
+    else if (growing) {
+      growing = null;
+      renderGrowth();
+    } else if (attaching) finishAttach(null);
     else if (selected) select(null);
     else if (joint) selectJoint(null);
   }
@@ -3694,6 +3896,84 @@ window.addEventListener('keydown', (e) => {
 /** 现在在做哪一件事：造型（定身体）还是摆姿势。不进撤销历史，也不存档：每次打开都从造型开始 */
 type Mode = 'shape' | 'pose';
 let mode: Mode = 'shape';
+let movingWhole = false;
+let beforeMoveJoint: string | null = null;
+let moveAxis: MoveAxis = 'free';
+let wholeTool: WholeTool = 'move';
+let turnAxis: Axis = 'y';
+const placementNow = (): PlacementValue => ({ place: currentOf(scene).place, tilt: spec.poseTilt });
+const syncWholeNumbers = wholeNumbers($('wholeNumbers'), (axis, n) => {
+  if (!movingWhole || placing || !canMove(currentOf(scene)) || spec.wholeFreeze) return;
+  const start = placementNow();
+  previewPlacement(changePlacement(start, wholeTool, axis, n));
+  commitWholeDrag(start.place, start.tilt);
+});
+$('wholePrecisionTitle').textContent = t('数值微调');
+$<HTMLDetailsElement>('wholePrecision').open = window.innerWidth > 820;
+$('wholeMoveMode').setAttribute('aria-label', t('整体变换'));
+const syncWholeMode = buildSeg($('wholeMoveMode'), ['move', 'rotate'] as const,
+  tool => tool === 'move' ? t('移动') : t('旋转'), tool => {
+    wholeTool = tool;
+    syncWholeMove();
+  });
+const wholeButton = $<HTMLButtonElement>('btnWholeMove');
+const syncMoveAxes = buildSeg($('wholeMoveAxes'), ['free', 'x', 'y', 'z'] as const,
+  axis => axis === 'free' ? t('自由') : axis.toUpperCase(), axis => {
+    if (wholeTool === 'move') moveAxis = axis;
+    else if (axis !== 'free') turnAxis = axis;
+    syncWholeMove();
+  });
+$('wholeMoveAxes').setAttribute('aria-label', t('整体移动方向'));
+wholeButton.addEventListener('click', () => setWholeMove(!movingWhole));
+
+function syncWholeMove() {
+  $('wholeMove').hidden = mode !== 'pose' || !viewport;
+  const fixed = !!spec.wholeFreeze || !canMove(currentOf(scene));
+  if (movingWhole && fixed) return setWholeMove(false, false);
+  wholeButton.disabled = fixed;
+  wholeButton.title = fixed ? t('请先解除角色冻结或位置锁定') : t('锁住姿势，移动或旋转整个角色');
+  wholeButton.setAttribute('aria-pressed', String(movingWhole));
+  $('wholeMoveLabel').textContent = movingWhole ? t('完成移动') : t('整体移动');
+  $('wholeMoveTools').hidden = !movingWhole;
+  if (movingWhole) {
+    const turn = wholeTool === 'rotate';
+    syncWholeMode(wholeTool, true);
+    $('wholeMoveAxes').querySelector('label')!.hidden = turn;
+    syncMoveAxes(turn ? turnAxis : moveAxis, true);
+    syncWholeNumbers(placementNow(), wholeTool);
+    $('wholeMoveHint').textContent = turn
+      ? (turnAxis === 'x' ? t('上下拖动模型，按住 Shift 每 15° 一档') : t('左右拖动模型，按住 Shift 每 15° 一档'))
+      : moveAxis === 'free' ? t('姿势已锁定，拖动模型平移') : t('沿所选轴拖动模型，正对轴时上下拖');
+  }
+}
+
+/** 只切换交互工具。原有的部位锁、脚钉和骨骼姿势都不改。 */
+function setWholeMove(on: boolean, restoreJoint = true) {
+  if (movingWhole === on) return;
+  if (on && (mode !== 'pose' || !viewport || !canMove(currentOf(scene)) || spec.wholeFreeze || poseHandles?.busy || placing || propsPanel.busy)) return;
+  if (!on) cancelWholeDrag();
+  movingWhole = on;
+  const app = document.querySelector<HTMLElement>('.app')!;
+  app.toggleAttribute('data-whole-move', on);
+  for (const body of app.querySelectorAll<HTMLElement>('section[data-mode="pose"] > .body, section[data-key="scene"] > .body')) body.inert = on;
+  if (poseHandles) poseHandles.enabled = !on && mode === 'pose';
+  if (on) {
+    beforeMoveJoint = joint;
+    moveAxis = 'free';
+    wholeTool = 'move';
+    turnAxis = 'y';
+    selectJoint(null);
+    propsPanel.select(null);
+    phone.setMode('pose');
+  } else {
+    if (restoreJoint && beforeMoveJoint && kit?.handles.some(h => h.id === beforeMoveJoint)) selectJoint(beforeMoveJoint);
+    beforeMoveJoint = null;
+    placeDetailHandles();
+    markHandles();
+    placeRing();
+  }
+  syncWholeMove();
+}
 
 /** 现在这个身体摆姿势要用的东西：骨架、手臂和腿、关节上的圆点。身体一变就重算 */
 interface PoseKit {
@@ -3705,6 +3985,13 @@ interface PoseKit {
   body: unknown;
 }
 let kit: PoseKit | null = null;
+// 工具选择按场景角色分开。保存的姿势仍由原来的骨架读取。
+const detailByFigure = new Map<string, DetailSettings>();
+function detailSettings() {
+  let d = detailByFigure.get(scene.current);
+  if (!d) detailByFigure.set(scene.current, d = new DetailSettings());
+  return d;
+}
 /** 屏幕上现在的姿势（拖着的时候是还没存的） */
 let poseState: PoseState | null = null;
 let poseFrame: Frame | null = null;
@@ -3722,7 +4009,10 @@ let pinHands = false;
 /** 哪几组圆点亮着。指尖、头发衣摆的点又小又密，平时收着，要用的时候再打开 */
 const shownGroups = new Set<HandleGroup>(HANDLE_GROUPS.filter((group) => group !== 'hair' && group !== 'finger'));
 /** 一次拖动：按下去那一刻的姿势，和那一刻钉着的手脚 */
-let grab: { start: PoseState; frame: Frame; pins: Pin[]; swing?: { carrier: number; slack: number } } | null = null;
+let grab: {
+  start: PoseState; frame: Frame; pins: Pin[]; swing?: { carrier: number; slack: number };
+  avoid?: ReturnType<typeof prepareAvoidance>; supports?: PropSolid[];
+} | null = null;
 /** 这一次拖动里，上一下是不是把道具绕着主手转过去了（两只手拿，见 swingFor） */
 let swung = false;
 
@@ -3753,7 +4043,7 @@ function ensureKit(): PoseKit | null {
     return kit;
   }
   const skeleton: Skeleton = character ? characterSkeleton(character) : buildSkeleton(figure!);
-  const solver = makeSolver(skeleton.bones);
+  const solver = makeSolver(skeleton.bones, spec.poseTilt);
   const { limbs } = solver;
   // 原来有的手脚钉没钉保持原样；新长出来的照开关定；没有了的去掉
   const before = new Set(kit?.solver.limbs.map((l) => l.name));
@@ -3776,8 +4066,8 @@ function ensureKit(): PoseKit | null {
     }
   }
   // 躯干锁定了：拖手脚时胯、脊柱不跟着转，胯、腰、胸的圆点不给；四肢、整个角色冻结了：那些圆点也不给（见 holdsFor）
-  Object.assign(solver, holdsFor(spec));
-  kit = { solver, handles: buildHandles(solver), eyeBone, body };
+  Object.assign(solver, holdsFor(spec, solver));
+  kit = { solver, handles: detailHandles(solver, detailSettings()), eyeBone, body };
   poseHandles?.setHandles(kit.handles);
   if (joint && !kit.handles.some((h) => h.id === joint)) joint = null;
   return kit;
@@ -3824,7 +4114,7 @@ function ensurePosed(): boolean {
     return false;
   }
   if (posedFor !== from && sources) {
-    posed = new PosedMeshes(sources);
+    posed = new PosedMeshes(sources, character ? undefined : figure ?? undefined);
     posedFor = from;
     const build = character;
     if (build?.morphs) {
@@ -3845,7 +4135,7 @@ function showPose() {
   const frame = (poseFrame = forward(rig, poseState));
   const matrices = poseMatrices(rig, frame);
   // 正拖着圆点、转着旋转环时，包围盒不逐个顶点重算（松手以后同步那一次再算准的）
-  posed?.apply(matrices, Boolean(grab));
+  posed?.apply(matrices, Boolean(grab) || placing?.part === 'body', gpuPose.checked && canPreviewOnGpu());
   if (figure && !character && spec.meshMode === 'fused') {
     const unit = figure.scale;
     // 屏幕上先是照权重跟着骨骼动的那张；姿势停下来以后，后台照它重新融合一张换上（见 FusedModel.pose）。
@@ -3870,16 +4160,14 @@ function showPose() {
       );
     });
   }
-  poseHandles?.place(
-    kit.handles.map((h) => pointOn(rig, frame, h.anchor, h.rest)),
-    (h) => shownGroups.has(h.group),
-  );
+  placeDetailHandles();
   placeRing();
   if (showBones) bones.update({ bones: posedBones(rig, frame).map((b) => ({ ...b, part: '' })) });
   if (scene.figures.length > 1 || scene.props.length) scheduleSceneClash();
   // 手上带着道具的：道具跟到手现在的地方
   liveFrame = { key: poseState, solver: kit.solver, frame };
   showCarried();
+  if (poseSupport.checked) return showSupport(frame);
 }
 
 /**
@@ -3914,8 +4202,12 @@ function placeRing() {
   // 沿胸那节自己摆的话，它往后斜着二十几度，扭的时候还带着往前后倒
   const chain = handle.twist;
   const along = chain.length > 1 ? sub(rig.tail[chain[chain.length - 1]], rig.head[chain[0]]) : sub(rig.tail[handle.turn], rig.head[handle.turn]);
-  const base = len(along) > 1e-9 ? quatBetween(UP, norm(along)) : Q_ID;
-  poseHandles?.ring({ pos: poseFrame.pos[handle.turn], quat: quatMul(poseFrame.rot[handle.turn], base) });
+  const hinge = handle.links.find(l => l.bone === handle.turn)?.hinge;
+  const base = hinge ? quatBetween([1, 0, 0], hinge.axis) : len(along) > 1e-9 ? quatBetween(UP, norm(along)) : Q_ID;
+  const d = detailSettings();
+  const pivot = d.mode !== 'simple' && d.pivot.get(rig.names[handle.turn]);
+  const pos = pivot ? pointOn(rig, poseFrame, handle.turn, add(rig.head[handle.turn], pivotOffset(kit.solver, handle.turn, pivot))) : poseFrame.pos[handle.turn];
+  poseHandles?.ring({ pos, quat: quatMul(poseFrame.rot[handle.turn], base), hinge: !!hinge });
 }
 
 /** 圆点的样子（选中的、钉着的）跟上现在的状态 */
@@ -3988,6 +4280,7 @@ function syncPosing() {
 
 /** 离开摆姿势：网格放回静止的样子 */
 function leavePose() {
+  supportOverlay.show(null);
   if (posed) posed.restore();
   posed = null;
   posedFor = null;
@@ -4004,7 +4297,13 @@ function leavePose() {
 
 const modeButtons = [...document.querySelectorAll<HTMLButtonElement>('.mode [data-go]')];
 function setMode(next: Mode) {
+  if (next !== 'shape') brush?.stop();
+  if (next !== 'shape' && growing) {
+    growing = null;
+    renderGrowth();
+  }
   if (next === mode) return;
+  setWholeMove(false, false);
   mode = next;
   document.querySelector<HTMLElement>('.app')!.dataset.mode = next;
   for (const btn of modeButtons) btn.setAttribute('aria-pressed', String(btn.dataset.go === next));
@@ -4022,10 +4321,19 @@ function setMode(next: Mode) {
 }
 for (const btn of modeButtons) btn.addEventListener('click', () => setMode(btn.dataset.go as Mode));
 
+function placeDetailHandles() {
+  if (!kit || !poseFrame) return;
+  const { solver, handles } = kit;
+  const frame = poseFrame, picked = pickedHandle(), d = detailSettings();
+  poseHandles?.place(handles.map(h => pointOn(solver.rig, frame, h.anchor, h.rest)),
+    h => shownGroups.has(h.group) && visibleDetail(solver, d, picked, h));
+}
+
 function selectJoint(id: string | null) {
   if (id) propsPanel.select(null);
   if (id === joint) return;
   joint = id;
+  if (detailSettings().focus) placeDetailHandles();
   markHandles();
   placeRing();
   syncPicked();
@@ -4066,7 +4374,9 @@ function beginGrab() {
       .filter((h) => !h.carried && !riding.has(h.part))
       .map((h) => [h.part, h]),
   );
-  const pins = capturePins(kit.solver, frame, held.size || riding.size ? new Set([...pinned, ...held.keys()].filter((name) => !riding.has(name))) : pinned);
+  const d = detailSettings();
+  const fixed = d.mode === 'pro' && d.fk.size ? new Set([...pinned].filter(name => !d.fk.has(name))) : pinned;
+  const pins = capturePins(kit.solver, frame, held.size || riding.size ? new Set([...fixed, ...held.keys()].filter((name) => !riding.has(name))) : fixed);
   const on = HOLD_ON * linkScale();
   for (const pin of pins) {
     const hold = held.get(kit.solver.limbs[pin.limb].name);
@@ -4078,6 +4388,12 @@ function beginGrab() {
     if (hold.rot) pin.rot = hold.rot;
   }
   grab = { start: poseState, frame, pins };
+  if (poseAvoid.checked) {
+    const held = new Set([...pinned, ...myLinks().map((l) => l.part)]);
+    if (followOn) for (const l of kit.solver.limbs) if (l.kind === 'arm') held.add(l.name);
+    grab.avoid = prepareAvoidance(kit.solver, frame, held, othersCapsules().flatMap((o) => o.caps));
+  }
+  if (poseSupport.checked) grab.supports = supportSolids();
   swung = false;
 }
 /** 手脚离抓着的那一点不到这么远（标准身高 1.7 米时，米），算是「还在道具上」 */
@@ -4195,11 +4511,12 @@ if (poseHandles) {
     else if (handle.kind === 'bend') poseState = dragBend(solver, grab.start, handle.limb, target);
     else if (handle.kind === 'body') poseState = dragBody(solver, grab.start, touchTarget(target, 'body', grab.frame.pos[solver.rig.hips]), grab.pins);
     else if (handle.links.length) poseState = dragAim(solver, grab.start, handle.links, { bone: handle.anchor, rest: handle.rest }, target, grab.pins);
-    if (poseState) poseState = following(poseState);
+    if (poseState) poseState = finishDetail(solver, detailSettings(), grab.start, following(poseState), handle, handle.kind === 'reach');
     // 抓在自己带着的道具上的别的手脚：跟到道具现在的地方（正拖着的这只不管，转道具的时候它已经在了）
     rideCarried(handle.kind === 'reach' && !swung ? solver.limbs[handle.limb].name : undefined);
     // 拖的是带着道具的那只手：别的手够不着了，道具停在它们还够得着的地方
     if (reached && handle.kind === 'reach') tether(handle.limb, reached);
+    if (poseState && grab.avoid) poseState = grab.avoid(poseState, handle.turn, !!gripSnap || swung);
     showPose();
     poseHandles?.snap(gripSnap?.mark ?? null);
   };
@@ -4232,9 +4549,10 @@ if (poseHandles) {
     const turned = handle.twist.length > 1
       ? turnSpine(kit.solver, grab.start, handle.turn, handle.twist, delta, grab.pins)
       : turnBone(kit.solver, grab.start, handle.turn, quatMul(delta, grab.frame.rot[handle.turn]), grab.pins);
-    poseState = following(turned);
+    poseState = finishDetail(kit.solver, detailSettings(), grab.start, following(turned), handle);
     // 弯腰、转身、转带着道具的手：抓在这件道具上的手脚跟着它（正转着的那只手脚不管）
     rideCarried(kit.solver.limbs.find((l) => l.end === handle.turn)?.name);
+    if (poseState && grab.avoid) poseState = grab.avoid(poseState, handle.turn);
     showPose();
   };
   poseHandles.onTurnEnd = () => {
@@ -4298,6 +4616,89 @@ function dropToGround(): boolean {
 $('btnPoseGround').addEventListener('click', () => {
   if (dropToGround()) commitPose();
 });
+const poseAvoid = $<HTMLInputElement>('poseAvoid');
+const poseSupport = $<HTMLInputElement>('poseSupport');
+const poseBalance = $('poseBalance');
+
+// 手上带着的物体不能用来支撑身体。拖动时只在按下的那一刻取一次道具网格。
+function fixedProps() {
+  const carried = new Set(scene.figures.flatMap((f) => f.links?.filter((l) => l.carry).map((l) => l.prop) ?? []));
+  return scene.props.filter((p) => !carried.has(p.id));
+}
+function supportSolids() {
+  const here = currentOf(scene).place;
+  return fixedProps().map((p) => propSolid(p, here));
+}
+
+function showSupport(frame: Frame) {
+  if (!kit) return;
+  const b = balanceOf(kit.solver, frame, -placeY(currentOf(scene).place), grab?.supports ?? supportSolids());
+  supportOverlay.show(b);
+  const n = (Math.abs(b.margin ?? 0) * 100).toFixed(1);
+  const status = b.margin === null ? t('支撑不足') : b.margin >= 0 ? t('重心在支撑范围内，余量 {n} cm', { n }) : t('重心超出支撑边界 {n} cm', { n });
+  const lines = [t('静态估算 · 橙色为重心，蓝色为接触点'), status];
+  if (b.airborne.length) lines.push(t('悬空 · {parts}', { parts: b.airborne.map(limbLabel).join(' / ') }));
+  if (b.below.length) lines.push(t('低于地面 · {parts}', { parts: b.below.map(limbLabel).join(' / ') }));
+  if (b.loads.length) {
+    const loads = new Map<string, number>();
+    for (const { name, share } of b.loads) {
+      const label = /^Hips/.test(name) ? t('胯') : /^UpperLeg/.test(name) ? t('大腿') : /^Head/.test(name) ? t('头') : linkPartLabel(name);
+      loads.set(label, (loads.get(label) ?? 0) + share);
+    }
+    lines.push(t('估计承重 · {parts}', { parts: [...loads].map(([label, share]) => `${label} ${Math.round(100 * share)}%`).join(' / ') }));
+  }
+  poseBalance.hidden = false;
+  const text = lines.join('\n');
+  if (poseBalance.textContent !== text) poseBalance.textContent = text;
+  return status;
+}
+poseSupport.addEventListener('change', () => {
+  if (poseSupport.checked && poseFrame) showSupport(poseFrame);
+  else {
+    supportOverlay.show(null);
+    poseBalance.hidden = true;
+  }
+});
+
+function supportHeld(changeSeat = false) {
+  return myLinks().some((l) => !changeSeat || l.part !== BODY_LINK) || kit?.solver.limbs.some((l) => l.kind === 'arm' && pinned.has(l.name));
+}
+$('btnBalance').addEventListener('click', () => {
+  if (!kit || !poseState || grab) return;
+  if (supportHeld()) return setStatus(t('请先解除道具连接和手部固定。'), true);
+  const next = balanceStance(kit.solver, poseState, -placeY(currentOf(scene).place), supportSolids());
+  if (next === poseState) return setStatus(t('调整站姿需要可活动的躯干和腿。'), true);
+  poseState = following(next);
+  poseSupport.checked = true;
+  const status = showPose();
+  commitPose();
+  if (status) setStatus(status);
+});
+
+const supportActions = [['sit', $('btnSupportSit')], ['lie', $('btnSupportLie')]] as const;
+function nearestSupport(action: 'sit' | 'lie') {
+  if (!kit || !poseFrame || !scene.props.length) return;
+  const { solver } = kit;
+  const hip = toScene(currentOf(scene).place, poseFrame.pos[solver.rig.hips]);
+  const distance = (p: SceneProp) => Math.hypot(hip[0] - p.pos[0], hip[2] - p.pos[2]);
+  return fixedProps().filter((p) => !actionBlock(action, solver, p)).sort((a, b) => distance(a) - distance(b))[0];
+}
+function syncSupportActions() {
+  for (const [action, button] of supportActions) {
+    const prop = nearestSupport(action);
+    button.hidden = !prop;
+    button.title = prop ? propLabel(prop) : '';
+  }
+}
+for (const [action, button] of supportActions) button.addEventListener('click', () => {
+  const prop = nearestSupport(action);
+  if (!prop || !kit) return;
+  if (supportHeld(true)) return setStatus(t('请先解除道具连接和手部固定。'), true);
+  if (kit.solver.lockAll || kit.solver.locked?.size) return setStatus(t('请先解锁身体部位。'), true);
+  const result = applyPropAction(prop.id, action);
+  if (!result.ok) setStatus(result.text, true);
+});
+
 /** 脚全部踩到地上（见 pose/solve.ts 的 plantFeet）：腿重新弯、脚掌放平，够不着的整个人往下落 */
 $('btnPosePlant').addEventListener('click', () => {
   if (!kit || !poseState) return;
@@ -4521,14 +4922,21 @@ function reshapeHands(change: (shape: HandShape) => HandShape, key?: string) {
   if (!kit || !poseState) return;
   const { solver } = kit;
   let next = poseState;
-  for (const hand of pickedHands()) {
+  const hands = pickedHands().filter(hand => !solver.lockedBones?.has(hand.bone));
+  for (const hand of hands) {
     next = shapeHand(solver, next, hand, change(readHand(solver, next, hand)));
     // 只改了某一对的手：几对手臂一起动时就让那一对领头
     if (handPair !== 'all') followLeads[hand.side > 0 ? 'left' : 'right'] = hand.pair;
   }
   poseState = following(next);
+  const d = detailSettings();
+  if (d.mode === 'pro' && hands.length === 1) {
+    const i = limbOwners(solver)[hands[0].bone], name = solver.limbs[i]?.name;
+    const targets = d.targets.get(name);
+    if (targets && d.sync.has(name)) poseState = copyLimb(solver, poseState, i, targets);
+  }
   showPose();
-  freeGrip(pickedHands());
+  freeGrip(hands);
   commitPose(spec.posing, key);
 }
 
@@ -5169,6 +5577,16 @@ function pinAll(kind: 'arm' | 'leg', on: boolean) {
   renderPosePanel();
 }
 const posePinFeet = $<HTMLInputElement>('posePinFeet');
+const gpuPose = $<HTMLInputElement>('gpuPose');
+const GPU_POSE_KEY = 'oc-basemesh-gpu-pose';
+try { gpuPose.checked = localStorage.getItem(GPU_POSE_KEY) === '1'; } catch { /* 存储不可用时只在本次生效 */ }
+gpuPose.addEventListener('change', () => {
+  try { localStorage.setItem(GPU_POSE_KEY, gpuPose.checked ? '1' : '0'); } catch { /* 同上 */ }
+});
+function canPreviewOnGpu() {
+  return !SAFE_GL && !character && spec.meshMode === 'fused' &&
+    scene.figures.length === 1 && !scene.props.length && (viewport?.renderer.capabilities.maxVertexTextures ?? 0) >= 2;
+}
 const posePinHands = $<HTMLInputElement>('posePinHands');
 posePinFeet.addEventListener('change', () => pinAll('leg', posePinFeet.checked));
 posePinHands.addEventListener('change', () => pinAll('arm', posePinHands.checked));
@@ -5208,6 +5626,7 @@ const handleRegion = (handle: Handle): PoseRegion | null => (kit ? boneRegion(ki
 
 /** 冻结开关：冻结时记下整份设定 */
 function toggleWhole(on: boolean) {
+  if (on) setWholeMove(false, false);
   // 正拖着姿势时不动
   if (poseHandles?.busy) return syncFreeze();
   history.seal();
@@ -5233,7 +5652,7 @@ $('btnUnfreezeWhole').addEventListener('click', () => toggleWhole(false));
  * 和撤销历史里的上一步比；撤销、重做不走这里（restore）
  */
 function guardLocked() {
-  if (!spec.poseLock?.length || spec.wholeFreeze) return;
+  if (!(spec.poseLock?.length || spec.limbLocks?.length) || spec.wholeFreeze) return;
   const prev = history.current?.spec;
   if (!prev || prev.posing === spec.posing) return;
   const solver = ensureKit()?.solver;
@@ -5241,6 +5660,7 @@ function guardLocked() {
   const kept = guardPosing(solver, prev.posing, spec.posing, lockedRegions(spec));
   if (!kept) return;
   spec = { ...spec, posing: kept.posing };
+  if (!kept.touched.length) return setStatus(t('已跳过锁定的肢体。'));
   const parts = kept.touched.map((r) => POSE_REGION_LABEL[r]).join(t('、'));
   setStatus(t('锁定的{parts}没动：要改先在「摆姿势」里解锁。', { parts }));
 }
@@ -5264,24 +5684,82 @@ for (const type of ['pointerdown', 'mousedown', 'touchstart', 'click', 'dblclick
 }
 
 /** 一份设定在求解器上是什么样：锁定的部位（躯干锁了 lockTorso 也是 true）、整个角色冻结 */
-function holdsFor(s: BodySpec): Pick<Solver, 'lockTorso' | 'locked' | 'lockAll'> {
-  return { lockTorso: isLocked(s, 'torso'), locked: lockedRegions(s), lockAll: Boolean(s.wholeFreeze) };
+function holdsFor(s: BodySpec, solver: Solver) {
+  return { lockTorso: isLocked(s, 'torso'), locked: lockedRegions(s), lockAll: Boolean(s.wholeFreeze), lockedBones: limbLocks(solver, s.limbLocks) };
 }
 
 /** 求解器、摆姿势的圆点跟上设定里的锁定、冻结（开关、撤销、切角色以后）：变了就重做一遍圆点 */
 function syncHolds() {
   if (!kit) return;
-  const want = holdsFor(spec);
   const { solver } = kit;
-  const same = (a?: ReadonlySet<PoseRegion>, b?: ReadonlySet<PoseRegion>) => [...(a ?? [])].join() === [...(b ?? [])].join();
-  if (Boolean(solver.lockTorso) === want.lockTorso && same(solver.locked, want.locked) && Boolean(solver.lockAll) === want.lockAll) return;
+  if (solver.rig.tilt !== spec.poseTilt) {
+    solver.rig.tilt = spec.poseTilt;
+    savedFrame = liveFrame = null;
+  }
+  const want = holdsFor(spec, solver);
+  const same = <T>(a?: ReadonlySet<T>, b?: ReadonlySet<T>) => [...(a ?? [])].join() === [...(b ?? [])].join();
+  if (Boolean(solver.lockTorso) === want.lockTorso && same(solver.locked, want.locked) && same(solver.lockedBones, want.lockedBones) && Boolean(solver.lockAll) === want.lockAll) return;
   Object.assign(solver, want);
-  kit.handles = buildHandles(kit.solver);
+  rebuildDetail();
+}
+
+function rebuildDetail() {
+  if (!kit) return;
+  kit.handles = detailHandles(kit.solver, detailSettings());
   poseHandles?.setHandles(kit.handles);
   // 选着的那个点锁上了：圆点没了，放掉
   if (joint && !kit.handles.some((h) => h.id === joint)) selectJoint(null);
   markHandles();
+  placeDetailHandles();
+  placeRing();
+  syncPicked();
 }
+
+const renderDetail = poseDetailPanel($('poseDetail'), $('jointDetail'), {
+  rebuild() {
+    rebuildDetail();
+    renderPosePanel();
+  },
+  pick(h) {
+    shownGroups.add(h.group);
+    selectJoint(h.id);
+    placeDetailHandles();
+  },
+  angle(axis, value) {
+    const h = pickedHandle();
+    if (!h || !kit || !poseState || spec.wholeFreeze || poseHandles?.busy) return;
+    const { solver } = kit;
+    takeLead(h);
+    const next = setAngle(solver, poseState, h, axis, value, detailSettings());
+    poseState = finishDetail(solver, detailSettings(), poseState, following(next), h);
+    relinkTurned(h);
+    freeGripOf(h);
+    dropStretched();
+    commitPose();
+  },
+  copy() {
+    const h = pickedHandle();
+    if (!kit || !poseState || !h || spec.wholeFreeze || poseHandles?.busy) return;
+    const { solver } = kit;
+    const i = limbOwners(solver)[h.turn];
+    const links = detailSettings().targets.get(solver.limbs[i]?.name);
+    if (!links?.size) return;
+    poseState = copyLimb(solver, poseState, i, links);
+    commitPose();
+  },
+  lock(names, on) {
+    if (spec.wholeFreeze || poseHandles?.busy) return;
+    const next = new Set(spec.limbLocks);
+    for (const name of names) on ? next.add(name) : next.delete(name);
+    history.seal();
+    const { limbLocks: _locks, ...rest } = spec;
+    spec = next.size ? { ...rest, limbLocks: [...next] } : rest;
+    commit();
+    syncHolds();
+    renderPosePanel();
+  },
+  correct(strength) { fromShape('poseCorrect', strength); },
+});
 
 const groupChecks = HANDLE_GROUPS.map((group) => {
   const input = el('input');
@@ -5302,6 +5780,11 @@ const groupChecks = HANDLE_GROUPS.map((group) => {
 });
 
 function renderPosePanel() {
+  syncWholeMove();
+  syncHolds();
+  if (kit && poseState) renderDetail(kit.solver, kit.handles, pickedHandle(), poseState, detailSettings(), character ? -1 : spec.shape.poseCorrect);
+  syncSupportActions();
+  gpuPose.disabled = !canPreviewOnGpu();
   const handle = pickedHandle();
   const limb = handle && limbOf(handle);
   $('poseJoint').hidden = !handle;
@@ -5328,7 +5811,6 @@ function renderPosePanel() {
     input.disabled = isLocked(spec, r);
     input.parentElement!.title = input.disabled ? t('锁定了：套姿势时跳过它；要套先在上面「锁定」那一行解锁') : '';
   }
-  syncHolds();
   for (const { group, input, wrap } of groupChecks) {
     input.checked = shownGroups.has(group);
     // 阴茎那一组只在打开了「显示成人部件」、身上有阴茎时出现
@@ -5410,7 +5892,7 @@ interface ExportPose {
 
 /** 现在导出的是不是摆好的样子：在摆姿势那一页里、而且真的摆过，才是 */
 function exportPose(): ExportPose | null {
-  if (mode !== 'pose' || !kit || !isPosed(spec.posing)) return null;
+  if (mode !== 'pose' || !kit || (!spec.poseTilt && !isPosed(spec.posing))) return null;
   const { rig } = kit.solver;
   const frame = forward(rig, stateOf(kit.solver, spec.posing));
   return { rig, frame, matrices: poseMatrices(rig, frame) };
@@ -5434,6 +5916,9 @@ async function exportFused(kind: ExportKind, target: Figure, pose: ExportPose | 
   if (pose && !exact) {
     if (!data.skin) throw new Error(t('没有拿到蒙皮数据'));
     skinInPlace(WHITE_BLEND, data.positions, data.normals, data.skin.joints, data.skin.weights, pose.matrices);
+    if (target.parts.some((p) => p.poseCorrect)) {
+      correctSkin(poseCorrections(target, buildSkeleton(target), pose.matrices), data.positions, data.normals, data.skin.joints, data.skin.weights);
+    }
   }
   const extra = data.tris ? data.tris.length / 3 : 0;
   const faces =
@@ -5503,6 +5988,7 @@ async function exportParts(kind: ExportKind, target: Figure, pose: ExportPose | 
   if (kind === 'rig' || pose) {
     const { positions, triangles } = joinMeshes(meshes);
     const skin = bindPartGrafts(skinVertices(target, rest, positions, triangles, meshes), target, rest, meshes);
+    const corrections = pose ? poseCorrections(target, rest, pose.matrices) : [];
     let first = 0;
     skinned = meshes.map((m): GlbMesh => {
       const n = m.positions.length / 3;
@@ -5511,6 +5997,7 @@ async function exportParts(kind: ExportKind, target: Figure, pose: ExportPose | 
       first += n;
       // 摆过姿势的：顶点搬到摆好的位置
       if (pose) skinInPlace(WHITE_BLEND, m.positions, m.normals, joints, weights, pose.matrices);
+      correctSkin(corrections, m.positions, m.normals, joints, weights);
       return { name: m.name, positions: m.positions, normals: m.normals, indices: m.indices, joints, weights, material: MATERIAL_INFO[m.material] };
     });
   }
@@ -5821,7 +6308,8 @@ fileJson.addEventListener('change', async () => {
     if (spec.wholeFreeze) return setStatus(t(WHOLE_FROZEN_TIP), true);
     // 锁定的部位照旧（载入的文件自己带着锁定的为准）：锁着的姿势照留（commit 里的 guardLocked）
     const loaded = normalizeSpec(data);
-    spec = gate(loaded.poseLock || !spec.poseLock ? loaded : { ...loaded, poseLock: spec.poseLock });
+    const withRegions = loaded.poseLock || !spec.poseLock ? loaded : { ...loaded, poseLock: spec.poseLock };
+    spec = gate(withRegions.limbLocks || !spec.limbLocks ? withRegions : { ...withRegions, limbLocks: spec.limbLocks });
     readText(restoredText((data as { text?: unknown }).text));
     desc.value = text;
     refitNext = true;
@@ -6027,6 +6515,7 @@ function releaseLive() {
  * follow：镜头照「从上一个当前角色到它」挪（画面不跳）；不挪的话镜头停在原处（对着它自己的原点）
  */
 function loadFigure(id: string, follow: boolean) {
+  setWholeMove(false, false);
   const from = currentOf(scene).place;
   scene = setCurrent(scene, id);
   const to = currentOf(scene);
@@ -6248,7 +6737,75 @@ ringsBox.addEventListener('change', () => {
 });
 
 /** 正在拖的底座圈：拖的是谁、拖圈还是小球、按下时它在哪、按下的那一点在地上的哪（场景的绝对坐标） */
-let placing: { id: string; part: 'ring' | 'knob'; start: Place; grabbed: Place; pointer: number } | null = null;
+type Placement = { id: string; start: Place; pointer: number } & (
+  | { part: 'ring' | 'knob'; grabbed: Place }
+  | { part: 'body'; x: number; y: number; tilt: BodySpec['poseTilt']; at: (dx: number, dy: number, snap: boolean) => PlacementValue; controls: boolean }
+);
+let placing: Placement | null = null;
+
+function cancelWholeDrag() {
+  if (placing?.part !== 'body' || !viewport) return;
+  const { start, tilt, pointer, controls } = placing;
+  placing = null;
+  viewport.controls.enabled = controls;
+  const dom = viewport.renderer.domElement;
+  if (dom.hasPointerCapture(pointer)) dom.releasePointerCapture(pointer);
+  previewPlacement({ place: start, tilt });
+}
+
+function grabWhole(e: PointerEvent): boolean {
+  if (!viewport || !canMove(currentOf(scene))) return false;
+  const ray = rayAt(e);
+  const hit = ray?.intersectObjects(shownRoots(), true).find(h => isShownObject(h.object));
+  if (!ray || !hit) return false;
+  const other = scene.figures.length > 1 ? sceneView.hitFigure(ray) : null;
+  if (other && other.distance < hit.distance) return false;
+  const { camera, controls, renderer } = viewport;
+  const dom = renderer.domElement;
+  const depth = hit.point.clone().sub(camera.position).dot(camera.getWorldDirection(new Vector3()));
+  const scale = 2 * depth * Math.tan(camera.getEffectiveFOV() * Math.PI / 360) / dom.getBoundingClientRect().height;
+  if (!Number.isFinite(scale) || scale <= 0) return false;
+  const right = new Vector3(1, 0, 0).applyQuaternion(camera.quaternion).toArray();
+  const up = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion).toArray();
+  const { id, place: start } = currentOf(scene);
+  const initial = placementNow(), axis = turnAxis;
+  const translate = wholeMove(start, right, up, scale, moveAxis);
+  placing = { id, start, pointer: e.pointerId, part: 'body', x: e.clientX, y: e.clientY, tilt: initial.tilt,
+    controls: controls.enabled, at: wholeTool === 'rotate'
+      ? (dx, dy, snap) => turnWhole(initial, axis, dx, dy, snap)
+      : (dx, dy) => ({ ...initial, place: translate(dx, dy) }) };
+  controls.enabled = false;
+  if (dom.hasPointerCapture(e.pointerId) || e.isTrusted) dom.setPointerCapture(e.pointerId);
+  return true;
+}
+
+function sameTilt(a: BodySpec['poseTilt'], b: BodySpec['poseTilt']) {
+  return a?.x === b?.x && a?.z === b?.z;
+}
+
+/** 拖动和数值输入共用同一条路径。倾角单独更新，关节姿势和手脚固定点不参与求解。 */
+function previewPlacement({ place, tilt }: PlacementValue) {
+  if (!sameTilt(spec.poseTilt, tilt)) {
+    const { poseTilt: _tilt, ...rest } = spec;
+    spec = tilt ? { ...rest, poseTilt: tilt } : rest;
+    syncHolds();
+    showPose();
+  }
+  if (!samePlace(place, currentOf(scene).place)) movePlace(scene.current, place, true);
+  syncWholeNumbers(placementNow(), wholeTool);
+}
+
+/** 整体变换只存位置、倾角和连接，不走 commitPlace 里重新摆手脚的逻辑。 */
+function commitWholeDrag(start: Place, tilt: BodySpec['poseTilt']) {
+  const me = currentOf(scene);
+  if (samePlace(start, me.place) && sameTilt(tilt, spec.poseTilt)) return;
+  if (me.links?.length) {
+    const pivot = kit && poseFrame ? poseFrame.pos[kit.solver.rig.hips] : undefined;
+    scene = updateFigure(scene, me.id, { links: moveAnchors(me.links, propsNow(), start, me.place, tilt, spec.poseTilt, pivot) });
+  }
+  history.seal();
+  commit();
+}
 /** 这一下点中的是道具：后面部件、关节的点选不用再管（按下时清掉） */
 let clickTaken = false;
 const ground = new Plane(new Vector3(0, 1, 0), 0);
@@ -6261,6 +6818,31 @@ function rayAt(e: PointerEvent): Raycaster | null {
   ray.setFromCamera(ndc, viewport.camera);
   return ray;
 }
+
+if (viewport) brush = sculptPanel({
+  viewport, fused, read: () => spec, figure: () => figure, shapeMode: () => mode === 'shape',
+  ray: rayAt,
+  pick: (point) => {
+    if (!figure) return null;
+    picker ??= makePicker(figure);
+    return picker(point);
+  },
+  enter: () => {
+    if (attaching) finishAttach(null);
+    select(null);
+    propsPanel.select(null);
+    reveal('mesh');
+  },
+  save: (next) => {
+    history.seal();
+    spec = next;
+    commit();
+  },
+  warn: (message) => setStatus(message, true),
+});
+phone.onChange = () => {
+  if (brush?.active && !$('sculptTools').closest('section')?.classList.contains('tab-on')) brush.stop();
+};
 
 /** 光标指着地上的哪一点（场景的绝对坐标） */
 function groundAt(e: PointerEvent, id: string): Place | null {
@@ -6288,6 +6870,14 @@ if (viewport) {
     (e) => {
       down = e.button === 0 ? { x: e.clientX, y: e.clientY, time: performance.now() } : null;
       clickTaken = false;
+      if (movingWhole) {
+        down = null;
+        if (placing || (e.button === 0 && e.isPrimary && grabWhole(e))) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        }
+        return;
+      }
       if (e.button !== 0 || scene.figures.length < 2) return;
       const ray = rayAt(e);
       const hit = ray && sceneView.hitRing(ray);
@@ -6311,6 +6901,11 @@ if (viewport) {
     (e) => {
       if (!placing || e.pointerId !== placing.pointer) return;
       e.stopImmediatePropagation();
+      if (placing.part === 'body') {
+        const dx = e.clientX - placing.x, dy = e.clientY - placing.y;
+        previewPlacement(Math.hypot(dx, dy) < 2 ? { place: placing.start, tilt: placing.tilt } : placing.at(dx, dy, e.shiftKey));
+        return;
+      }
       const at = groundAt(e, placing.id);
       if (!at) return;
       const { start, grabbed } = placing;
@@ -6327,6 +6922,14 @@ if (viewport) {
   const release = (e: PointerEvent) => {
     if (placing && e.pointerId === placing.pointer) {
       e.stopImmediatePropagation();
+      if (placing.part === 'body') {
+        if (e.type !== 'pointerup') return cancelWholeDrag();
+        const { start, tilt, controls } = placing;
+        placing = null;
+        viewport!.controls.enabled = controls;
+        commitWholeDrag(start, tilt);
+        return;
+      }
       const { id, start } = placing;
       placing = null;
       viewport!.controls.enabled = true;
@@ -6360,6 +6963,10 @@ if (viewport) {
   };
   dom.addEventListener('pointerup', release, { capture: true });
   dom.addEventListener('pointercancel', release, { capture: true });
+  dom.addEventListener('lostpointercapture', e => {
+    if (placing?.pointer === e.pointerId) cancelWholeDrag();
+  });
+  window.addEventListener('blur', cancelWholeDrag);
 }
 
 /* ---- 面板：「场景」那一栏，3D 视图上的角色条 ---- */
@@ -6494,6 +7101,7 @@ function renderFigureList() {
 
 /** 「场景」那一栏跟上现在的场景 */
 function syncScenePanel() {
+  syncWholeMove();
   renderFigureList();
   const me = currentOf(scene);
   if (document.activeElement !== figureName) figureName.value = me.name;
@@ -7105,7 +7713,7 @@ function frameOf(f: SceneFigure): { solver: Solver; frame: Frame } | null {
   const had = otherFrames.get(f.id);
   if (had?.spec === f.spec) return had;
   try {
-    const solver = makeSolver(skeletonFor(bakeSpec(f)));
+    const solver = makeSolver(skeletonFor(bakeSpec(f)), f.spec.poseTilt);
     const got = { spec: f.spec, solver, frame: forward(solver.rig, stateOf(solver, f.spec.posing)) };
     otherFrames.set(f.id, got);
     return got;
@@ -7513,14 +8121,14 @@ function followCurrent(dragging: boolean) {
 
 /** 别的角色用的求解器：照它自己的设定锁不锁躯干（见 model/torsoHold.ts） */
 function otherSolver(f: SceneFigure): Solver {
-  const solver = makeSolver(skeletonFor(bakeSpec(f)));
-  Object.assign(solver, holdsFor(f.spec));
+  const solver = makeSolver(skeletonFor(bakeSpec(f)), f.spec.poseTilt);
+  Object.assign(solver, holdsFor(f.spec, solver));
   return solver;
 }
 /** 别的角色换了姿势：冻结了的不换，锁定的部位照原来的（见 guardPosing） */
 function heldPosing(f: SceneFigure, posing: Posing, solver?: Solver): Posing {
   if (f.spec.wholeFreeze) return f.spec.posing;
-  if (!f.spec.poseLock?.length || posing === f.spec.posing) return posing;
+  if (!(f.spec.poseLock?.length || f.spec.limbLocks?.length) || posing === f.spec.posing) return posing;
   return guardPosing(solver ?? otherSolver(f), f.spec.posing, posing, lockedRegions(f.spec))?.posing ?? posing;
 }
 
@@ -8178,8 +8786,8 @@ async function applyPair(preset: PairPreset) {
   const here = currentOf(scene);
   const result = solvePair(
     preset,
-    { bones: restA, place: here.place, base: libraryPosing(preset.base.A) },
-    { bones: restB, place: partner.place, base: libraryPosing(preset.base.B) },
+    { bones: restA, place: here.place, base: libraryPosing(preset.base.A), tilt: spec.poseTilt },
+    { bones: restB, place: partner.place, base: libraryPosing(preset.base.B), tilt: partner.spec.poseTilt },
   );
   // B：设定、位置一起改，记进它自己的撤销历史
   const now = figureOf(scene, partner.id)!;
@@ -8553,6 +9161,8 @@ $('btnTour').addEventListener('click', () => startTour());
 
 desc.value = text;
 applyTheme();
+// 滑块旁边的数字换成能打字的框（滑块到这里都建好了，见 view/sliderBox.ts）
+installSliderBoxes();
 render();
 rebuild();
 startScene();

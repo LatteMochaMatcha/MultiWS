@@ -347,13 +347,15 @@ export class PoseHandles {
   }
 
   /** 旋转环放在哪、朝哪（绿色那一圈绕着骨头自己转）；null 是收起来。正转着的时候不去动它 */
-  ring(at: { pos: V3; quat: Quat } | null) {
+  ring(at: { pos: V3; quat: Quat; hinge?: boolean } | null) {
     if (this.turner.dragging) return;
     if (!at || !this.on) {
       if (this.turner.object) this.turner.detach();
       this.turner.enabled = false;
       return;
     }
+    // 指间关节只有一个弯曲轴，隐藏另外两圈。
+    this.turner.showY = this.turner.showZ = this.turner.showXYZE = !at.hinge;
     this.grip.position.set(at.pos[0], at.pos[1], at.pos[2]);
     this.grip.quaternion.set(at.quat[0], at.quat[1], at.quat[2], at.quat[3]);
     this.grip.updateMatrixWorld(true);

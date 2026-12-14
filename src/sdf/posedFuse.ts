@@ -13,10 +13,12 @@
  */
 import { skinVerticesDualInPlace } from '../character/pose';
 import type { Part } from '../geometry/figure';
-import { buildSkeleton } from '../rig/skeleton';
-import { fuseSkinned } from './bindPose';
+import { quatMul, rotate } from '../geometry/vec';
+import { correctSkin, poseCorrections } from '../rig/poseCorrect';
+import { evenLegSkin, fuseSkinned } from './bindPose';
 import { type FuseOptions, type Staged, VOXEL, stageParts } from './fuse';
-import { type PoseMatrices, heldLegs } from './posedField';
+import { closeSlits, legSlits, slitParts } from './legSlit';
+import { type PoseMatrices, carried, heldLegs, turnOf } from './posedField';
 import type { FusedMesh } from './surfaceNets';
 
 /**
@@ -75,9 +77,10 @@ function over(m: PoseMatrices, a: number, b: number, out: Float64Array, o: numbe
 
 /**
  * 网格是照「腿整个跟着胯」融合的：照蒙皮权重把腿搬到摆好的位置（就地改顶点和法线）。
- * bones：成对的下标，腿上的骨骼、带着它的骨骼（见 heldLegs）
+ * held.bones：成对的下标，腿上的骨骼、带着它的骨骼（见 heldLegs）
  */
-function skinLegs(mesh: FusedMesh, parts: Part[], options: FuseOptions, pose: PoseMatrices, bones: number[]) {
+function skinLegs(mesh: FusedMesh, parts: Part[], options: FuseOptions, pose: PoseMatrices, held: NonNullable<ReturnType<typeof heldLegs>>, legSkin?: Uint8Array) {
+  const { bones, skeleton } = held;
   const bind = bindOf(parts, options.blend);
   const count = pose.length / 12;
   // 每根骨骼相对「融合时用的姿势」又动了多少：腿上的是 M · M胯⁻¹，别的不动
@@ -193,12 +196,19 @@ function skinLegs(mesh: FusedMesh, parts: Part[], options: FuseOptions, pose: Po
     } else weights[v * 4] = 1;
   }
   fillMissing(mesh.triangles, limit, got, joints, weights, still);
+  if (legSkin) evenLegSkin(mesh, { joints, weights }, parts, skeleton, legSkin, true);
   skinVerticesDualInPlace(positions.subarray(0, limit * 3), normals.subarray(0, limit * 3), joints, weights, extra);
+  // 二次元素体的腿在融合时尚未弯曲，只在这里补一次屈膝修正。
+  if (parts.some((p) => p.type === 'leg' && p.poseCorrect)) {
+    const figure = { parts, scale: 1 };
+    const corrections = poseCorrections(figure, skeleton, pose).filter((c) => isLeg[c.bones[0]]);
+    correctSkin(corrections, positions.subarray(0, limit * 3), normals.subarray(0, limit * 3), joints, weights);
+  }
 
   // 缝在腿上的脚：融合时跟着胯，照它自己的权重也搬过去（手的骨骼不在腿上，extra 是单位矩阵，不动）
   const bound = mesh.bound;
   if (!bound) return;
-  const index = new Map(buildSkeleton({ parts, scale: 1 }).bones.map((bone, i) => [bone.name, i]));
+  const index = new Map(skeleton.bones.map((bone, i) => [bone.name, i]));
   const map = bound.bones.map((name) => index.get(name) ?? still);
   const sewn = positions.length / 3 - bound.start;
   if (!bound.joints.some((j, k) => bound.weights[k] > 0 && isLeg[map[j]])) return;
@@ -274,14 +284,26 @@ export function fusePosed(parts: Part[], options: FuseOptions & { pose: PoseMatr
 export function stagePosed(parts: Part[], options: FuseOptions & { pose: PoseMatrices }): Staged<FusedMesh> {
   const held = heldLegs({ parts, scale: 1 }, options.pose);
   if (!held) return stageParts(parts, options);
+  // 单胯的两条腿和带权重网格用同一条分界，切面随根骨骼一起转。
+  const slits = held.legs.length === 2 && held.bones[1] === 0 ? legSlits(parts, held.skeleton) : [];
+  const split = slits.length ? [...parts, ...slitParts(slits)] : parts;
   // 腿这时是跟着胯的，不在摆好的位置上：挖手腕周围时不挖它们（见 FuseOptions.keep）
-  const fused = stageParts(parts, { ...options, pose: held.matrices, keep: held.legs });
+  const fused = stageParts(split, { ...options, pose: held.matrices, keep: held.legs }, options.pose);
   return {
     field: fused.field,
     voxel: fused.voxel,
     finish: (memo) => {
       const mesh = fused.finish(memo);
-      skinLegs(mesh, parts, options, options.pose, held.bones);
+      let legSkin: Uint8Array | undefined;
+      if (slits.length) {
+        // 切口和两腿此时都随胯转动。先落回各自的圆弧表面，才能与拖动网格逐侧匹配。
+        const q = turnOf(held.matrices, 0);
+        const moved = parts.map((p) => p.parent ? p : { ...p, pos: carried(held.matrices, 0, p.pos), quat: quatMul(q, p.quat) });
+        legSkin = closeSlits(mesh, moved, slits.map((s) => ({
+          ...s, center: carried(held.matrices, 0, s.center), n: rotate(q, s.n), down: rotate(q, s.down), side: rotate(q, s.side),
+        })));
+      }
+      skinLegs(mesh, parts, options, options.pose, held, legSkin);
       return mesh;
     },
   };

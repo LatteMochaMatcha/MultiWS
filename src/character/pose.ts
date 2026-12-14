@@ -198,10 +198,14 @@ export function skinVerticesDualInPlace(
   matrices: Float64Array,
   only: SkinOnly = {},
 ) {
-  // 每根骨骼的动作写成对偶四元数：前 4 个数是旋转（x y z w），后 4 个是 ½·平移·旋转
-  const bones = matrices.length / 12;
-  const dual = new Float64Array(bones * 8);
-  for (let j = 0; j < bones; j++) {
+  const dual = new Float64Array(matrices.length / 12 * 8);
+  writeDualPalette(matrices, dual);
+  applyDual(positions, normals, joints, weights, dual, only);
+}
+
+/** CPU 和显卡共用。每根骨骼前 4 个数是旋转（x y z w），后 4 个是 ½·平移·旋转。 */
+export function writeDualPalette(matrices: Float64Array, dual: Float64Array | Float32Array) {
+  for (let j = 0; j < matrices.length / 12; j++) {
     const o = j * 12;
     const m00 = matrices[o];
     const m11 = matrices[o + 4];
@@ -254,6 +258,12 @@ export function skinVerticesDualInPlace(
     dual[d + 6] = 0.5 * (tz * w + tx * y - ty * x);
     dual[d + 7] = -0.5 * (tx * x + ty * y + tz * z);
   }
+}
+
+function applyDual(
+  positions: Float32Array, normals: Float32Array, joints: ArrayLike<number>, weights: ArrayLike<number>,
+  dual: Float64Array, only: SkinOnly,
+) {
   const count = positions.length / 3;
   const src = only.from?.positions ?? positions;
   const srcN = only.from?.normals ?? normals;

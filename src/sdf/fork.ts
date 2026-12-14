@@ -365,6 +365,7 @@ function compileForkMid(fork: Fork, quat: Quat, shift: V3): (y: number, turn: nu
  * 分开的那一段两头弯的程度一下子从 0 跳到很大，腰上、肋骨下沿各一道横着的棱
  */
 const ease = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * u * (u * (6 * u - 15) + 10));
+export { ease as forkEase };
 const easeSlope = (u: number) => (u <= 0 || u >= 1 ? 0 : 30 * u * u * (1 - u) * (1 - u));
 
 /**

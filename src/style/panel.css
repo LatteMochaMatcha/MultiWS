@@ -1,0 +1,271 @@
+/* 设定面板里的东西：栏、栏里的一行行、部件卡片、角色格子、发色、文字识别明细、手动微调、导出、新手引导。
+   面板本身怎么摆（电脑上的栏目条、手机上的抽屉）在 desktop.css、phone.css。 */
+/* 只在手机竖屏版面里出现的东西（右边的视角和导出、抽屉把手、垫底那一层），栏目名那一排两套版面各摆各的 */
+.phone-only,.jump{display:none}
+.panel{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--md-surface)}
+.panel-scroll{flex:1;min-height:0;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:16px;scrollbar-width:thin;scrollbar-color:var(--md-outline-variant) transparent}
+
+/* ---------- 「更多」菜单（就是标题区）---------- */
+.title{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}
+/* 英文、日文的应用名长：放不下时语言和主题挪到下一行靠右 */
+.title-tools{display:flex;align-items:center;gap:8px;margin-left:auto}
+header h1{font-weight:700;font-size:24px;line-height:1.2;margin:0}
+header h1 small{font-family:var(--f-mono);font-size:13px;font-weight:400;color:var(--md-on-surface-variant)}
+header p{margin:6px 0 0;color:var(--md-on-surface-variant);font-size:13px}
+header .sub{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}
+header .sub p{margin:0;flex:1 1 100%}
+header .sub .btn{flex:1}
+.menu-config .seg{display:flex}
+.menu-config .seg label{flex:1}
+.menu-config .swatches{padding:6px 2px 2px}
+.menu-config .swatch{width:32px;height:32px;border-color:transparent}
+#schemeSwatches{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));justify-items:center;gap:6px}
+.scheme-custom{display:grid;grid-template-columns:var(--ctl) minmax(0,1fr) auto;align-items:center;gap:8px}
+#schemeColor{width:var(--ctl);height:var(--ctl);padding:2px;cursor:pointer;border-radius:var(--md-md);
+  border:1px solid var(--md-outline);background-color:var(--md-surface-container-lowest)}
+#schemeColor::-webkit-color-swatch-wrapper{padding:0}
+#schemeColor::-webkit-color-swatch{border:0;border-radius:var(--md-sm)}
+#schemeColor::-moz-color-swatch{border:0;border-radius:var(--md-sm)}
+#schemeHex{width:100%;min-width:0;min-height:var(--ctl);padding:4px 8px;font-family:var(--f-mono);text-transform:uppercase}
+#schemeHex[aria-invalid="true"]{border-color:var(--md-error)}
+#schemeHint.error{color:var(--md-error)}
+#btnSchemeCustom[aria-pressed="true"]{--st:var(--md-on-primary-rgb);color:var(--md-on-primary);background-color:var(--md-primary);border-color:var(--md-outline)}
+.title .lang{width:auto;font-size:13px}
+/* 项目的 GitHub 地址：标题下面一小行。英文的说明后面是半角冒号，链接前补个空格（换行时行首的空格自己吞掉，不缩进） */
+header .repo{margin-top:4px;font-size:12px}
+header .repo a{text-decoration:none;overflow-wrap:anywhere}
+header .repo a:hover{text-decoration:underline}
+:root[data-lang="en"] header .repo a::before{content:" "}
+/* 菜单里的一节（配置、AI 助手、配色）：上面一道线、一个小标题 */
+.menu-config{display:flex;flex-direction:column;gap:6px;padding-top:12px;border-top:1px solid var(--md-outline-variant)}
+.menu-label{font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--md-primary-ink)}
+.menu-config .note{margin:0}
+
+/* ---------- 每一栏 ---------- */
+section{display:flex;flex-direction:column;gap:12px;min-width:0}
+h2{margin:0;font-size:14px;font-weight:600;color:var(--md-on-surface)}
+.fold{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:2px 0;border:0;border-radius:var(--md-xs);background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.body{display:flex;flex-direction:column;gap:12px;min-width:0}
+section.folded>.body{display:none}
+/* 栏里的小标题（场景栏的「角色」「互动」「道具」，体型栏的「整体」「躯干」） */
+h3.sub{margin:10px 0 -4px;font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--md-primary-ink)}
+h3.sub:first-child{margin-top:0}
+.note{margin:0;font-size:12px;line-height:1.55;color:var(--md-on-surface-variant)}
+.note code{font-family:var(--f-mono);font-size:11.5px;padding:0 3px;border-radius:var(--md-xs);background:var(--md-surface-container-high)}
+/* 两种模式各有各的栏目：不是现在这个模式的收起来 */
+.app[data-mode="shape"] [data-mode="pose"],.app[data-mode="pose"] [data-mode="shape"]{display:none}
+
+/* 一行：名字在上、控件在下 */
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.field>span,.field>label{font-size:13px;font-weight:500;color:var(--md-on-surface-variant)}
+/* 短选项（两三个短的选项、加减号）：名字在左、按钮在右排成一行；放不下（英文、面板窄）按钮自己折到下一行 */
+.field.inline{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}
+.field.inline>span{flex:0 1 auto;min-width:0}
+.field.inline>.seg{flex:0 1 auto;min-width:0;max-width:100%;grid-auto-columns:minmax(0,max-content)}
+.field.inline>.seg label{padding-inline:14px}
+.field.inline>.stepper{flex:none}
+/* 一排按钮：两个一行（.three 三个一行），.wide 占一整行 */
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.actions .wide{grid-column:1/-1}
+.actions.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.actions.three .btn{padding-inline:6px}
+/* 预设、现成的姿势、表情：一格一个，圆角方块（按下去再收一点），选中的换成容器色、变成全圆 */
+.presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px}
+.presets .btn{min-height:36px;padding:4px 8px;border-radius:var(--md-md);color:var(--md-on-surface);background-color:var(--md-surface-container);border-color:transparent}
+.presets .btn:active:not(:disabled){border-radius:var(--md-xs)}
+.presets .btn[aria-pressed="true"]{background-color:var(--md-secondary-container);color:var(--md-on-secondary-container);border-radius:18px}
+/* 「手势」「表情」的内容外面多包了一层（没有部件可摆时整层收起）：里面各块之间和别的栏一样隔开 */
+#handBody,#faceBody,.form-body,.shape-groups,.tweak{display:flex;flex-direction:column;gap:12px;min-width:0}
+
+/* 微调和网格：标题独占一行，窄面板下为长部件名和操作按钮留出空间。 */
+#growthTools,#sculptTools,#headContactRow{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;
+  padding:12px;border-radius:var(--md-lg);background-color:var(--md-surface-container)}
+.growBar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.growBar label{grid-column:1/-1;font-size:14px;font-weight:600;color:var(--md-on-surface)}
+.growBar select{width:100%;min-width:0}
+#brushSettings,#headContactSettings,#tweakJoin{display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
+#sculptTools.active{box-shadow:inset 0 0 0 2px var(--md-primary-ink)}
+#brushHint,#growNote{color:var(--md-primary-ink)}
+#brushHistory{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--md-on-surface-variant);font-size:12px}
+#branchTools summary{cursor:pointer;font-size:13px;font-weight:500;line-height:var(--ctl);color:var(--md-primary-ink)}
+#branchTools .note{margin:6px 0}
+#partTree{max-height:240px;overflow:auto;overscroll-behavior:contain;margin:8px 0;padding:4px;
+  border-radius:var(--md-md);background-color:var(--md-surface-container-lowest)}
+#partTree .treeRow{display:flex;align-items:center;min-width:max-content}
+#partTree button{font:inherit;font-size:13px;text-align:left;cursor:pointer;border:0;border-radius:var(--md-sm);padding:4px 8px;
+  min-height:var(--ctl);background-color:transparent;color:var(--md-on-surface);transition:background-color var(--md-effects-fast)}
+#partTree button.treeFold{width:26px;padding:0;text-align:center;color:var(--md-on-surface-variant)}
+#partTree button[data-part]{flex:1}
+#partTree button[draggable=true]{cursor:grab}
+@media (hover:hover){#partTree button:hover{background-color:rgba(var(--md-on-surface-rgb),.08)}}
+#partTree button[aria-pressed=true]{background-color:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+#partTree button.dropTarget{outline:2px dashed var(--md-primary-ink);outline-offset:-2px}
+
+/* 重心读数保留分行，多足角色的长列表可以换行。 */
+#poseBalance{padding:10px 12px;border-radius:var(--md-md);background-color:var(--md-secondary-container);
+  color:var(--md-on-secondary-container);white-space:pre-line;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#btnBalance{grid-column:1/-1}
+.shape-groups{gap:8px}
+#poseJointName{font-size:15px;font-weight:600;color:var(--md-on-surface)}
+
+/* 数量的一行：名字（小字是单位）在左，加减号在右 */
+.rows{display:flex;flex-direction:column}
+.row{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px;min-height:40px}
+.row label{display:flex;align-items:baseline;gap:6px;font-size:13px}
+.row small{color:var(--md-on-surface-variant);font-size:12px}
+/* 好几个上半身时单独改一个上半身的那几行（见 main.ts 的 torsoEdit） */
+.row.per-torso>label{color:var(--md-primary-ink)}
+
+/* 平时收成一行的一块（现成姿势的套用选项）：左边名字，右边小字写现在的设定，点开才是里面的选项 */
+.fold-row{border:1px solid var(--md-outline-variant);border-radius:var(--md-md)}
+.fold-row>summary{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 14px;border-radius:var(--md-md);cursor:pointer;font-size:13px;font-weight:500;list-style:none}
+.fold-row>summary::-webkit-details-marker{display:none}
+.fold-row>summary::before{content:'';flex:none;width:7px;height:7px;border-right:2px solid var(--md-on-surface-variant);border-bottom:2px solid var(--md-on-surface-variant);transform:translateY(-1px) rotate(-45deg);transition:transform var(--md-spatial-fast)}
+.fold-row[open]>summary::before{transform:translateY(-3px) rotate(45deg)}
+.fold-row>summary small{flex:1;min-width:0;text-align:end;font-weight:400;color:var(--md-on-surface-variant);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fold-body{display:flex;flex-direction:column;gap:12px;padding:4px 14px 14px}
+
+/* ---------- 「部件」栏：一个部件一张卡片 ----------
+   标题上是名字、单位、数量的加减；点标题收起、展开，收起时下面一行小字写现在选的 */
+.parts{display:flex;flex-direction:column;gap:8px}
+.part{border-radius:var(--md-lg);background:var(--md-surface-container-low);transition:background-color var(--md-effects)}
+.part.open{background:var(--md-surface-container)}
+.part-head{display:flex;align-items:center;gap:6px;padding:4px 8px 4px 0}
+.part-fold{flex:1;min-width:0;display:grid;grid-template-columns:auto auto 1fr;align-items:baseline;column-gap:8px;min-height:40px;padding:8px 4px 8px 16px;border:0;background:none;color:var(--md-on-surface);font:inherit;text-align:start;cursor:pointer;border-radius:var(--md-lg)}
+.part-fold::before{content:'';grid-row:1;width:7px;height:7px;border-right:2px solid var(--md-on-surface-variant);border-bottom:2px solid var(--md-on-surface-variant);transform:translateY(-3px) rotate(-45deg);transition:transform var(--md-spatial-fast)}
+.part.open .part-fold::before{transform:translateY(-4px) rotate(45deg)}
+.part.empty .part-fold{cursor:default}
+.part.empty .part-fold::before{visibility:hidden}
+.part-fold:focus-visible{outline:var(--md-focus);outline-offset:-3px}
+.part-name{font-size:15px;font-weight:600}
+.part.per-torso .part-name{color:var(--md-primary-ink)}
+.part-unit{color:var(--md-on-surface-variant);font-size:12px}
+.part-sum{grid-column:2/-1;min-width:0;color:var(--md-on-surface-variant);font-size:12px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.part-sum:empty{display:none}
+.part-count .row{display:block;min-height:0}
+.part-count .stepper button{background-color:var(--md-surface-container-highest)}
+.part-body{display:none;flex-direction:column;gap:10px;padding:4px 16px 16px}
+.part.open .part-body{display:flex}
+.part-body:empty{padding:0}
+.part-body .row{min-height:36px}
+
+/* 成品角色选哪一个：一格一个，上面头像、下面名字 */
+.roster{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:6px}
+.roster .card{--st:var(--md-on-surface-rgb);display:flex;flex-direction:column;gap:3px;min-width:0;padding:4px 4px 5px;border-radius:var(--md-md);border:0;background-color:var(--md-surface-container);color:var(--md-on-surface-variant);font:inherit;font-size:11px;line-height:1.3;cursor:pointer;
+  transition:background-color var(--md-effects),border-radius var(--md-spatial-fast)}
+.roster .card img{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:var(--md-sm);background:var(--md-surface-container-lowest)}
+.roster .card span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.roster .card.on{--st:var(--md-on-primary-rgb);background-color:var(--md-primary);color:var(--md-on-primary);font-weight:600}
+.roster .card:active{border-radius:var(--md-xs)}
+.roster .card:focus-visible{outline:var(--md-focus);outline-offset:2px}
+/* 每个上半身的角色：一个上半身一个下拉框，横着排 */
+.torso-chars{display:flex;gap:8px}
+.torso-char{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--md-on-surface-variant)}
+
+/* 发色：一排常用的颜色，再加一个自己挑的 */
+.dye{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dye.off{opacity:.38}
+.swatches{display:flex;gap:8px;flex-wrap:wrap}
+.swatch{width:26px;height:26px;padding:0;border-radius:50%;border:1px solid var(--edge);cursor:pointer;transition:border-radius var(--md-spatial-fast),box-shadow var(--md-effects-fast)}
+/* 选中的那个：外面一圈主色，自己收成圆角方块 */
+.swatch[aria-pressed="true"]{border-radius:var(--md-sm);box-shadow:0 0 0 2px var(--md-surface),0 0 0 4px var(--md-primary-ink)}
+.swatch:active:not(:disabled){border-radius:var(--md-sm)}
+.swatch:disabled{cursor:default}
+.pick{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--md-on-surface-variant);cursor:pointer}
+.pick:has(input:disabled){cursor:default}
+.pick input{width:32px;height:26px;padding:0;border:1px solid var(--md-outline);border-radius:var(--md-sm);background:none;cursor:inherit}
+.pick input::-webkit-color-swatch-wrapper{padding:2px}
+.pick input::-webkit-color-swatch{border:0;border-radius:5px}
+
+/* ---------- 文字识别明细 ---------- */
+.detail{font-size:12px;color:var(--md-on-surface-variant)}
+.detail summary{cursor:pointer;width:fit-content;padding:4px 0;font-weight:500;color:var(--md-primary-ink);border-radius:var(--md-xs)}
+.detail .note{margin-top:8px}
+.echo{margin:8px 0 0;font-size:15px;line-height:1.9;color:var(--md-on-surface);white-space:pre-wrap;overflow-wrap:anywhere}
+.echo .empty{color:var(--md-on-surface-variant);font-size:13px}
+mark{color:inherit;border-radius:var(--md-xs);padding:2px 4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+mark[data-tier="number"]{background:var(--m-number)}
+mark[data-tier="tag"]{background:var(--m-tag)}
+mark[data-tier="keyword"]{background:var(--m-keyword)}
+mark[data-tier="measure"]{background:var(--m-measure)}
+.legend{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 10px}
+.legend mark{color:var(--md-on-surface)}
+
+/* ---------- 手动微调 ---------- */
+.triples{display:flex;flex-direction:column;gap:6px}
+.triple{display:grid;grid-template-columns:4.6em repeat(3,minmax(0,1fr));align-items:center;gap:6px}
+.triple>span{font-size:13px;font-weight:500;color:var(--md-on-surface-variant)}
+.triple small{color:var(--md-on-surface-variant);font-size:12px;font-weight:400;margin-left:4px}
+.triple label{display:flex;align-items:center;gap:5px;font-family:var(--f-mono);font-size:12px;color:var(--md-on-surface-variant)}
+.triple input{width:100%;min-width:0;font-family:var(--f-mono);font-size:13px;font-variant-numeric:tabular-nums;padding:4px 8px}
+.tweaked{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--md-on-surface-variant)}
+/* 和道具的连接：一行字、右边一个小按钮（摆姿势里选中的关节下面、道具面板里「连着它的」） */
+.link-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;line-height:1.4}
+.link-row>span{min-width:0;overflow-wrap:anywhere}
+.link-row>span:empty{display:none}
+.link-row .btn{flex:none}
+.link-row>span:empty+.btn{flex:1}
+
+/* 这个角色冻结着：面板最上面一条说明，改角色的几栏变淡、点不了（拦在 main.ts 的 blockWhileFrozen） */
+.whole-frozen{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:10px 10px 10px 16px;border-radius:var(--md-lg);background:var(--md-tertiary-container);color:var(--md-on-tertiary-container);font-size:13px}
+.whole-frozen .btn{--st:var(--md-on-tertiary-container-rgb);flex:none;white-space:nowrap;color:inherit;border-color:currentColor}
+.app[data-frozen="whole"] section[data-mode]>.body{opacity:.5}
+
+/* ---------- 导出 ---------- */
+.panel-foot{display:flex;flex-direction:column;gap:10px;padding:12px 20px 14px;background:var(--md-surface)}
+.export-title{margin:0;font-size:22px;font-weight:600;line-height:1.3;color:var(--md-on-surface)}
+.export{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+/* 一种格式一张卡片：上面名字，下面一行小字说它是干什么用的（就是 title 里那句） */
+.export .btn{--st:var(--md-on-surface-rgb);flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-height:60px;padding:10px 16px;border-color:transparent;border-radius:var(--md-lg);
+  background-color:var(--md-surface-container-highest);color:var(--md-on-surface);font-size:14px;font-weight:600;text-align:left;white-space:normal;line-height:1.3}
+.export .btn::after{content:attr(title);font-size:11.5px;font-weight:400;color:var(--md-on-surface-variant);line-height:1.35}
+.export .btn:active:not(:disabled){border-radius:var(--md-sm)}
+.export .btn.primary{--st:var(--md-on-primary-rgb);grid-column:1/-1;min-height:68px;border-radius:var(--md-lg-inc);background-color:var(--md-primary);color:var(--md-on-primary);font-size:16px}
+.export .btn.primary::after{color:inherit;opacity:.85;font-size:12px}
+/* 这会儿导不了（分部件的白模点 VRM）：淡下去，点了在底下说为什么 */
+.export .btn.unavailable{opacity:.38;cursor:help}
+.status{min-height:1.5em;font-size:12px;line-height:1.5;color:var(--md-on-surface-variant)}
+.status.warn{color:var(--md-warn)}
+
+/* ---------- 更新日志（view/changelog.ts）：比别的对话框宽一点，内容长了在中间那块里滚 ---------- */
+.vrm-dialog.changelog{width:min(560px,calc(100vw - 48px))}
+.changelog-body{max-height:min(52vh,460px);overflow-y:auto;overscroll-behavior:contain;padding:2px 12px 2px 2px;font-size:13.5px;line-height:1.6;scrollbar-width:thin;scrollbar-color:var(--md-outline-variant) transparent}
+.changelog-body h3{margin:14px 0 2px;font-size:15px}
+.changelog-body h4{margin:12px 0 4px;font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--md-primary-ink)}
+.changelog-body h4:first-child{margin-top:0}
+.changelog-body ul{margin:0;padding-left:1.25em;display:flex;flex-direction:column;gap:4px}
+.changelog-body p{margin:6px 0 4px}
+.changelog-body .changelog-label{font-weight:700}
+.changelog-body code{font-family:var(--f-mono);font-size:12px;padding:0 3px;border-radius:var(--md-xs);background:var(--md-surface-container-highest)}
+.changelog-older{margin-top:12px;padding-top:10px;border-top:1px solid var(--md-outline-variant);color:var(--md-on-surface-variant)}
+.changelog-older summary{width:fit-content;cursor:pointer;font-size:12.5px;font-weight:500;color:var(--md-primary-ink)}
+.changelog-older[open] summary{margin-bottom:2px}
+.changelog-older .changelog-release{color:var(--md-on-surface)}
+
+/* ---------- 新手引导：打亮一块地方（四周压暗），旁边一张卡片 ----------
+   挡点击的是 .tour-block（能打亮的地方上手试的步骤，它上面剪了个洞），外框本身不挡 */
+.tour{position:fixed;top:0;right:0;bottom:0;left:0;z-index:50;pointer-events:none}
+.tour-block{position:fixed;top:0;right:0;bottom:0;left:0;pointer-events:auto}
+.tour.dim{background:rgba(0,0,0,.5)}
+.tour-spot{position:fixed;border-radius:var(--md-lg);box-shadow:0 0 0 3px var(--md-primary-ink),0 0 0 200vmax rgba(0,0,0,.5);pointer-events:none;transition:left .2s,top .2s,width .2s,height .2s}
+.tour-card{position:fixed;pointer-events:auto;width:max-content;display:flex;flex-direction:column;gap:8px;padding:20px 20px 14px;border-radius:var(--md-lg-inc);background:var(--md-surface-container-high);color:var(--md-on-surface);box-shadow:var(--md-elev-3)}
+.tour-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.tour-head h3{margin:0;font-size:17px;font-weight:600}
+.tour-head span{font-family:var(--f-mono);font-size:12px;color:var(--md-on-surface-variant)}
+.tour-card p{margin:0;font-size:13.5px;line-height:1.6;color:var(--md-on-surface-variant)}
+.tour-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
+.tour-actions .ghost{margin-right:auto}
+.tour-actions .btn:not(.primary){--st:var(--md-primary-rgb);border-color:transparent;color:var(--md-primary-ink)}
+.tour-actions .btn.primary{padding-inline:20px}
+/* 第一步选语言：三个一样宽的大按钮 */
+.tour-langs{display:flex;gap:8px}
+.tour-langs .btn{flex:1;min-height:48px;border-radius:24px;font-size:15px}
+
+/* ---------- 状态层 ---------- */
+@media (hover:hover){
+  .roster .card:hover,.export .btn:hover:not(:disabled),.fold-row>summary:hover,.part-fold:hover{background-image:linear-gradient(rgba(var(--st,var(--md-on-surface-rgb)),.08),rgba(var(--st,var(--md-on-surface-rgb)),.08))}
+  .part.empty .part-fold:hover{background-image:none}
+  .swatch:hover:not(:disabled){box-shadow:0 0 0 2px var(--md-surface),0 0 0 4px var(--md-outline)}
+  .swatch[aria-pressed="true"]:hover{box-shadow:0 0 0 2px var(--md-surface),0 0 0 4px var(--md-primary-ink)}
+}
+.roster .card:active,.export .btn:active:not(:disabled){background-image:linear-gradient(rgba(var(--st),.12),rgba(var(--st),.12))}

@@ -35,6 +35,8 @@ export interface Turn {
   /** 这一轮一共改了什么（同一项改了几次只算头尾） */
   changes: Change[];
   usage: TurnUsage;
+  /** 服务商返回的思考用量，已计入输出；并非所有模型都单独报告。 */
+  reasoningTokens?: number;
   model?: string;
   /** 最后一次回答的结果：stop、toolUse、error、aborted…… */
   stopReason?: string;
@@ -141,10 +143,11 @@ export function turnsOf(messages: readonly unknown[], starts?: ReadonlySet<numbe
           turn.steps.push(step);
         }
       }
-      const u = m.usage as Partial<TurnUsage> & { cost?: { total?: number } } | undefined;
+      const u = m.usage as Partial<Omit<TurnUsage, 'cost'>> & { reasoning?: number; cost?: { total?: number } } | undefined;
       if (u) {
         turn.usage.input += u.input ?? 0;
         turn.usage.output += u.output ?? 0;
+        if (u.reasoning) turn.reasoningTokens = (turn.reasoningTokens ?? 0) + u.reasoning;
         turn.usage.cacheRead += u.cacheRead ?? 0;
         turn.usage.cacheWrite += u.cacheWrite ?? 0;
         turn.usage.cost += u.cost?.total ?? 0;

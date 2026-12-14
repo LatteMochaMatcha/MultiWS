@@ -35,8 +35,12 @@
 import { type ChestShape, type Figure, type Part, type WorldXf, worldTransforms } from '../geometry/figure';
 import { type Quat, type V3, quatBasis, quatMul, rotate } from '../geometry/vec';
 import { type Skeleton, buildSkeleton } from '../rig/skeleton';
-import { BIG, type CompiledField, type Dist, type Draft, type FieldOptions, GROUP_BLEND, GROUP_INDEX, GROUPS, REST_ROOT_BLEND, T_CUSTOM, draftDist, pack, partDrafts } from './field';
+import { BIG, type CompiledField, type Dist, type Draft, type FieldOptions, GROUP_BLEND, GROUP_INDEX, GROUPS, M_CUT, REST_ROOT_BLEND, T_CUSTOM, draftDist, pack, partDrafts } from './field';
 import { collectingChests } from './grids';
+import { worldMarks } from '../model/sculpt';
+import { installBrushes } from './sculpt';
+import { markJoints } from './joints';
+import { poseCorrections, reliefAt, twistPoint } from '../rig/poseCorrect';
 import { t } from '../i18n';
 
 /** 每根骨骼的蒙皮矩阵：12 个数一根（3×3 的旋转按行排，后面是平移），骨骼的顺序和 buildSkeleton 给静止姿势排的一样 */
@@ -86,14 +90,14 @@ const same = (m: PoseMatrices, a: number, b: number) => {
 };
 
 /** 静止时的点搬到摆好以后在哪 */
-const carried = (m: PoseMatrices, o: number, p: readonly number[]): V3 => [
+export const carried = (m: PoseMatrices, o: number, p: readonly number[]): V3 => [
   m[o] * p[0] + m[o + 1] * p[1] + m[o + 2] * p[2] + m[o + 9],
   m[o + 3] * p[0] + m[o + 4] * p[1] + m[o + 5] * p[2] + m[o + 10],
   m[o + 6] * p[0] + m[o + 7] * p[1] + m[o + 8] * p[2] + m[o + 11],
 ];
 
 /** 矩阵里的旋转写成四元数 */
-const turnOf = (m: PoseMatrices, o: number): Quat => quatBasis([m[o], m[o + 3], m[o + 6]], [m[o + 1], m[o + 4], m[o + 7]], [m[o + 2], m[o + 5], m[o + 8]]);
+export const turnOf = (m: PoseMatrices, o: number): Quat => quatBasis([m[o], m[o + 3], m[o + 6]], [m[o + 1], m[o + 4], m[o + 7]], [m[o + 2], m[o + 5], m[o + 8]]);
 
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: readonly number[], b: readonly number[]): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -738,9 +742,10 @@ function sampledLegBones(figure: Pick<Figure, 'parts' | 'scale'>, skeleton: Skel
  * 返回换过的姿势，和换了哪些骨骼（bones：成对的下标，腿上的骨骼、带着它的骨骼）——融合完要照蒙皮权重把腿搬过去；
  * legs：这些腿（部件的名字）。没有这种腿、或者腿相对胯没动过，返回 null
  */
-export function heldLegs(figure: Pick<Figure, 'parts' | 'scale'>, matrices: PoseMatrices): { matrices: Float64Array; bones: number[]; legs: string[] } | null {
+export function heldLegs(figure: Pick<Figure, 'parts' | 'scale'>, matrices: PoseMatrices) {
   if (!isSampled(figure.parts)) return null;
-  const bones = sampledLegBones(figure, buildSkeleton(figure));
+  const skeleton = buildSkeleton(figure);
+  const bones = sampledLegBones(figure, skeleton);
   const held = Float64Array.from(matrices);
   let moved = false;
   for (let p = 0; p < bones.length; p += 2) {
@@ -751,7 +756,7 @@ export function heldLegs(figure: Pick<Figure, 'parts' | 'scale'>, matrices: Pose
       held[a + k] = matrices[b + k];
     }
   }
-  return moved ? { matrices: held, bones, legs: sampledLegs(figure) } : null;
+  return moved ? { matrices: held, bones, legs: sampledLegs(figure), skeleton } : null;
 }
 
 /**
@@ -894,6 +899,7 @@ export function compilePosedField(
   options: FieldOptions,
   matrices: PoseMatrices,
   rooms: Room[] = [],
+  hipPose?: PoseMatrices,
 ): CompiledField {
   const skeleton = buildSkeleton(figure);
   if (matrices.length !== skeleton.bones.length * 12) throw new Error(t('姿势里有 {n} 根骨骼，骨架里是 {bones} 根', { n: matrices.length / 12, bones: skeleton.bones.length }));
@@ -1163,6 +1169,8 @@ export function compilePosedField(
   const drafts: Draft[] = [];
   /** drafts 里每一个是第几个部件的 */
   const owners: number[] = [];
+  // 记录每个距离函数实际读取的骨骼。只在需要复用格点时才把矩阵展开成字符串。
+  const sources: { kind: string; bones: number[]; swapped: boolean; start: number }[] = [];
   let owner = -1;
   const tag = () => {
     while (owners.length < drafts.length) owners.push(owner);
@@ -1175,17 +1183,22 @@ export function compilePosedField(
     if (group === undefined || given.material === 'eye') continue;
     // 有的部件转得离本来的方向远了以后另有一套基本体（见 Part.posed）
     const part = swapped(given) ? { ...given, prims: given.posed!.prims } : given;
+    const track = (kind: string, bones: number[], stubs: Stub[] = []) => {
+      sources[index] = { kind, bones: [...bones, ...stubs.map((s) => s.bone)], swapped: given !== part, start: drafts.length };
+    };
     const xf = xfs.get(part.name)!;
     const mine = own.get(part.name);
-    const blend = ROOT_BLEND[part.type];
+    const blend = part.join === 'full' ? undefined : ROOT_BLEND[part.type];
     /** 整个部件跟着一根骨骼搬过去 */
     const whole = (bone: number) => {
+      track('whole', [bone]);
       const to = moved(xf, bone);
       const from = drafts.length;
       partDrafts(part, to, group, minR, drafts);
       if (blend) for (let i = from; i < drafts.length; i++) drafts[i] = { ...drafts[i], root: [...to.pos, blend[0] * xf.scale, blend[1] * xf.scale] };
     };
     if (shared && part.type === 'chest') {
+      track('shared', [...torsoBones, nearest(bonesFor(part), xf.pos)], torsoStubs);
       chestDrafts(part, xf, group);
       continue;
     }
@@ -1199,6 +1212,7 @@ export function compilePosedField(
       hostStubs = host ? (pelvis.get(host.name) ?? []) : [];
     }
     if (hostBones.length && part.type === 'chest' && !hostBones.every((b) => same(matrices, b * 12, hostBones[0] * 12))) {
+      track('chest', hostBones, hostStubs);
       const rest: Draft[] = [];
       partDrafts(part, xf, group, minR, rest);
       for (const d of rest) bendDraft(d, hostBones, skeleton, matrices, null, undefined, drafts, hostStubs);
@@ -1225,6 +1239,7 @@ export function compilePosedField(
       const origin = carried(matrices, nearest(carriers, xf.pos) * 12, xf.pos);
       const root = blend ? [...origin, blend[0] * xf.scale, blend[1] * xf.scale] : undefined;
       const made = together ? apartMap(part.name) : undefined;
+      track('bend', carriers, together ? torsoStubs : pelvis.get(part.name));
       for (const d of rest) bendDraft(d, carriers, skeleton, matrices, origin, root, drafts, together ? torsoStubs : pelvis.get(part.name), together, made);
       continue;
     }
@@ -1240,13 +1255,63 @@ export function compilePosedField(
     // 部件的原点（关节）摆好以后在哪：它跟着离它最近的那节骨骼走。只在根部圆滑的基本体、只在根部融合的部件都以它为中心
     const origin = carried(matrices, nearest(plan.pieces.map((piece) => piece.bone), xf.pos) * 12, xf.pos);
     const root = blend ? [...origin, blend[0] * xf.scale, blend[1] * xf.scale] : undefined;
+    track('pieces', plan.pieces.map((p) => p.bone));
     for (const d of rest) poseDraft(d, plan, matrices, origin, root, drafts);
   }
   tag();
+  // 每条肢体只改自己的基本体，防止手臂靠在身上时把胸口也推起来。
+  const corrections = poseCorrections(figure, skeleton, matrices, xfs, hipPose);
+  const byPart = new Map(corrections.map((c) => [c.part, c]));
+  if (corrections.length) {
+    for (let i = 0; i < drafts.length; i++) {
+      const c = byPart.get(figure.parts[owners[i]].name);
+      const d = drafts[i];
+      if (!c || d.mode === M_CUT) continue;
+      const dist = draftDist(d);
+      const twists = c.twists?.slice().reverse();
+      const pad = (c.limit ?? c.relief.reduce((sum, p) => sum + Math.abs(p.amount), 0))
+        + (twists?.reduce((sum, t) => sum + Math.abs(t.angle) * 0.5 * t.length, 0) ?? 0);
+      const expand = (box: number[]) => box.map((v, k) => k < 3 ? v - pad : v + pad);
+      drafts[i] = {
+        ...d, type: T_CUSTOM, nums: [], box: expand(d.box), span: d.span && expand(d.span),
+        cull: undefined, corners: undefined, outerCorners: undefined,
+        custom: (x, y, z) => {
+          if (!twists?.length) return dist(x, y, z) - reliefAt(c, x, y, z);
+          let p: V3 = [x, y, z];
+          for (const t of twists) p = twistPoint(t, p, -1);
+          return dist(...p) - reliefAt(c, x, y, z);
+        },
+      };
+    }
+  }
+  if (figure.parts.some((p) => p.join)) {
+    markJoints(figure.parts, drafts, owners, xfs, minR, (part, at) =>
+      carried(matrices, nearest(bonesFor(part), at) * 12, at));
+  }
+  if (!rooms.length) {
+    const keys: string[] = [];
+    drafts.forEach((d, i) => {
+      if (!d.custom) return;
+      const index = owners[i];
+      const source = sources[index];
+      d.input = () => {
+        // 肩胛和臀部还受别的部件驱动，腿先跟胯融合时也要比对最终髋角带来的起伏。
+        const key = keys[index] ??= JSON.stringify([
+          index, source.kind, source.swapped, byPart.get(figure.parts[index].name),
+          source.bones.map((b) => [b, ...Array.from({ length: 12 }, (_, k) => matrices[b * 12 + k])]),
+        ]);
+        return key + '#' + (i - source.start);
+      };
+    });
+  }
+  const painted = figure.parts.some((p) => p.sculpt?.length);
   const field = pack(
-    rooms.length ? drafts.map((d, i) => ({ ...d, owner: owners[i] })) : drafts,
+    rooms.length || painted ? drafts.map((d, i) => ({ ...d, owner: owners[i] })) : drafts,
     GROUPS.map((t) => options.blend * (GROUP_BLEND[t] ?? 1)),
+    !rooms.length,
   );
+  if (!rooms.length) field.blockScope = () => JSON.stringify([figure.scale, minR, figure.parts]);
+  if (painted) installBrushes(field, worldMarks(figure.parts, xfs, (part, at, xf) => moved(xf, nearest(bonesFor(part), at))));
   if (rooms.length) {
     const indexOf = new Map(figure.parts.map((part, i) => [part.name, i]));
     // 两层面之间少于两个体素，在网格上分不开

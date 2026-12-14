@@ -6,12 +6,18 @@
 import * as THREE from 'three';
 import { CHARACTER_BLEND, type SkinBlend, skinInPlace } from '../character/pose';
 import type { SkinWeights } from '../rig/skin';
+import { type Figure, type WorldXf, worldTransforms } from '../geometry/figure';
+import { buildSkeleton, type Skeleton } from '../rig/skeleton';
+import { type Correction, correctSkin, poseCorrections } from '../rig/poseCorrect';
 import { MATERIALS } from './materials';
+import { prepareGpuPose } from './gpuPose';
 import type { BakedMesh } from './partsModel';
 
 /** 一张可以跟着骨骼动的网格 */
 export interface SkinSource {
   geometry: THREE.BufferGeometry;
+  /** 只有融合白模提供单独的显示对象。 */
+  preview?: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
   /** 每个顶点 4 个骨骼下标、4 个权重 */
   joints: ArrayLike<number>;
   weights: ArrayLike<number>;
@@ -42,6 +48,17 @@ export { CHARACTER_BLEND };
 
 const arrayOf = (geometry: THREE.BufferGeometry, name: 'position' | 'normal') => geometry.getAttribute(name).array as Float32Array;
 
+/** 把以米计算的骨骼平移换成当前网格自己的单位。 */
+function localMatrices(item: Item, matrices: Float64Array) {
+  const { unit } = item.source;
+  if (unit === 1) return matrices;
+  if (item.scaled?.length !== matrices.length) item.scaled = new Float64Array(matrices.length);
+  const own = item.scaled;
+  own.set(matrices);
+  for (let i = 9; i < own.length; i += 12) for (let k = 0; k < 3; k++) own[i + k] /= unit;
+  return own;
+}
+
 /** 两份蒙皮矩阵（每根骨骼 12 个数）比一比：哪几根骨骼变了（1 是变了） */
 function changedBones(before: Float64Array, after: Float64Array): Uint8Array {
   const out = new Uint8Array(after.length / 12);
@@ -65,8 +82,14 @@ function changedVertices(before: { position: Float32Array; normal: Float32Array 
   return out;
 }
 
+const previews = new WeakMap<THREE.BufferGeometry, ReturnType<typeof prepareGpuPose>>();
+
 export class PosedMeshes {
   private readonly items: Item[];
+  private preview?: ReturnType<typeof prepareGpuPose>;
+  private readonly skeleton?: Skeleton;
+  private readonly frames?: Map<string, WorldXf>;
+  private lastCorrections: Correction[] = [];
   /**
    * 摆之前先改一改静止的样子（成品角色的表情是加在静止姿势上的）：
    * 拿到第 index 张网格静止时的顶点、法线的一份副本，直接在上面改。改过的法线不用归一，后面搬顶点时会归一
@@ -74,7 +97,11 @@ export class PosedMeshes {
   edit: ((index: number, position: Float32Array, normal: Float32Array) => void) | null = null;
 
   /** 记下每张网格静止时的样子：以后每次摆都从它算起 */
-  constructor(sources: readonly SkinSource[]) {
+  constructor(sources: readonly SkinSource[], private readonly figure?: Figure) {
+    if (figure?.parts.some((p) => p.poseCorrect)) {
+      this.skeleton = buildSkeleton(figure);
+      this.frames = worldTransforms(figure);
+    }
     this.items = sources.map((source) => ({
       source,
       position: arrayOf(source.geometry, 'position').slice(),
@@ -92,19 +119,35 @@ export class PosedMeshes {
    * 只重算矩阵变了的那几根骨骼带着的顶点（拖一只手时只有那条手臂），算出来和全部重算的逐值一样。
    * rough：正拖着，包围盒、包围球不逐个顶点重算，只放大到框得住这次挪过的顶点；不拖了再照常算一次准的
    */
-  apply(matrices: Float64Array, rough = false) {
-    for (const [index, item] of this.items.entries()) {
-      const { geometry, joints, weights, unit, blend } = item.source;
-      let own = matrices;
-      if (unit !== 1) {
-        own = item.scaled ??= new Float64Array(matrices.length);
-        own.set(matrices);
-        for (let o = 9; o < own.length; o += 12) {
-          own[o] /= unit;
-          own[o + 1] /= unit;
-          own[o + 2] /= unit;
-        }
+  apply(matrices: Float64Array, rough = false, gpu = false) {
+    const source = this.items[0]?.source;
+    // 显卡和 CPU 共用同一组修正参数，按显示网格的单位换算一次。
+    const unitScale = source?.unit ?? 1;
+    const active = this.skeleton ? poseCorrections(this.figure!, this.skeleton, matrices, this.frames) : [];
+    if (unitScale !== 1) for (const c of active) {
+      if (c.limit) c.limit /= unitScale;
+      for (const p of c.relief) {
+        p.center = p.center.map((v) => v / unitScale) as typeof p.center;
+        p.radial *= unitScale * unitScale;
+        p.axial *= unitScale * unitScale;
+        p.amount /= unitScale;
       }
+    }
+    if (gpu && rough && !this.edit && this.items.length === 1 && source?.preview &&
+        source.blend === 'dual' && source.preview.geometry === source.geometry && matrices.length > 0 && matrices.length <= 2048 * 12) {
+      const item = this.items[0];
+      const own = localMatrices(item, matrices);
+      if (!this.preview) {
+        this.preview = previews.get(source.geometry) ?? prepareGpuPose(source.preview, item.position, item.normal, source.joints, source.weights, own.length / 12);
+        previews.set(source.geometry, this.preview);
+      }
+      // 保留上次 CPU 真正写入的矩阵，松手时从那一帧算差异，不漏掉显卡预览期间的动作。
+      if (this.preview.draw(own, active)) return;
+    }
+    this.preview?.stop();
+    for (const [index, item] of this.items.entries()) {
+      const { geometry, joints, weights, blend } = item.source;
+      const own = localMatrices(item, matrices);
       // 上一次搬过、骨骼还是那些：只重算动了的；不然全部重算
       let full = !item.last || item.last.length !== own.length;
       // 从静止的样子算起；有 edit（表情）时先改一份，改了的顶点不管骨骼动没动都重算
@@ -130,6 +173,11 @@ export class PosedMeshes {
       }
       // 大半骨骼都动了（够不着，身体跟过去了）：直接全部重算，不一个个顶点地查
       if (moved && count > moved.length * 0.75) moved = undefined;
+      // 小臂动了，上臂的肌肉也要重算。上一帧弯曲、本帧伸直时同样从原网格恢复。
+      if (moved) {
+        for (const c of this.lastCorrections) for (const bone of c.bones) moved[bone] = 1;
+        for (const c of active) for (const bone of c.bones) moved[bone] = 1;
+      }
       const box = rough && geometry.boundingBox ? Float64Array.of(Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity) : undefined;
       skinInPlace(blend ?? 'linear', arrayOf(geometry, 'position'), arrayOf(geometry, 'normal'), joints, weights, own, {
         from,
@@ -137,16 +185,26 @@ export class PosedMeshes {
         fresh,
         box,
       });
+      if (active.length) {
+        correctSkin(active, arrayOf(geometry, 'position'), arrayOf(geometry, 'normal'), joints, weights);
+        if (box) {
+          const pad = Math.max(...active.map((c) => c.limit ?? c.relief.reduce((n, p) => n + Math.abs(p.amount), 0)));
+          for (let i = 0; i < 3; i++) { box[i] -= pad; box[i + 3] += pad; }
+        }
+      }
       if (full) item.last = new Float64Array(own.length);
       item.last!.set(own);
       geometry.getAttribute('position').needsUpdate = true;
       geometry.getAttribute('normal').needsUpdate = true;
       this.bound(item, geometry, box ?? null);
     }
+    this.lastCorrections = active;
   }
 
   /** 回到静止的样子 */
   restore() {
+    this.preview?.stop();
+    this.lastCorrections = [];
     for (const item of this.items) {
       arrayOf(item.source.geometry, 'position').set(item.position);
       arrayOf(item.source.geometry, 'normal').set(item.normal);

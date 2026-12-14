@@ -27,6 +27,7 @@ export function mirrorOverride(o: PartOverride): PartOverride {
   if (o.position) out.position = [-o.position[0] + 0, o.position[1], o.position[2]];
   if (o.rotation) out.rotation = [o.rotation[0], -o.rotation[1] + 0, -o.rotation[2] + 0];
   if (o.scale) out.scale = [...o.scale];
+  if (o.join) out.join = o.join;
   return out;
 }
 
@@ -95,8 +96,12 @@ export interface TweakDelta {
 export function topMost(names: readonly string[], parentOf: (name: string) => string | undefined): string[] {
   const picked = new Set(names);
   return names.filter((name) => {
-    // 最多往上数这么多层：万一父子关系绕成了圈也停得下来
-    for (let up = parentOf(name), guard = 0; up !== undefined && guard < 32; up = parentOf(up), guard++) if (picked.has(up)) return false;
+    // 导入存档里万一有环，回到走过的节点就停。
+    const seen = new Set<string>();
+    for (let up = parentOf(name); up !== undefined && !seen.has(up); up = parentOf(up)) {
+      if (picked.has(up)) return false;
+      seen.add(up);
+    }
     return true;
   });
 }

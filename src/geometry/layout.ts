@@ -4,7 +4,7 @@
  * 部件都按一个 1.76 m 上下的标准人台来摆（沿用 v1 的骨架尺寸），Figure.scale 再把它缩放到设定身高。
  * 体型是动漫比例的成年女性：躯干有胸腔、腰、骨盆的起伏，四肢带一点肌肉的鼓起。
  */
-import { type BodySpec, type Gender, type HandStyle, type LegForm, type LimbEnd, type PartOverride, BUST_MAX_OTHER, RING_SPREAD, chestRows, countsOf, legPlan, limbOf, ringActive, rowSlots, torsosAlike } from '../model/spec';
+import { type BodySpec, type Gender, type HandStyle, type LegForm, type LimbEnd, type PartOverride, BUST_MAX_OTHER, RING_SPREAD, chestRows, countsOf, defaultSpec, legPlan, limbOf, ringActive, rowSlots, torsosAlike } from '../model/spec';
 import { animeReady } from '../anime/body';
 import { genitalReady } from '../anime/genital';
 import { HAND_ELBOW, HAND_LENGTH, HAND_WRIST, fingerJoints, handGraft } from '../anime/hand';
@@ -12,11 +12,12 @@ import { BENT_TIP, LEG_FINGER, PALM_AHEAD, type Placement, bentHand, mirrorPlace
 import { layoutAnime } from './animeLayout';
 import { FACE_OUT, faceTurns, fanShift, gatherOut, headCluster, headShrink, headTurn, shoulderSpan } from './bodyPlan';
 import { type BoneHint, type Figure, type Graft, type Part, type Prim, type Ring, type Side, type Tube, graftFrame, nthName, worldTransforms } from './figure';
+import { withSculpt } from '../model/sculpt';
 import { castRay, compileField, fieldAt } from '../sdf/field';
 import { type Mount, UNDER, genitalParts } from './genital';
 import { type HeadHair, CRANIUM, HEAD_HALF_HEIGHT, HEAD_HALF_WIDTH, SKULL, makeFace, makeHead } from './head';
 import { WING_OUTLINE, sampleTube } from './shapes';
-import { ringAt, smoothRings } from './torso';
+import { jointRings, ringAt, smoothRings } from './torso';
 import { SLOT_SIDE, refork, seatRibcages, splitTorsos, torsoSlots } from './torsos';
 import { conjoin } from './conjoined';
 import { liveAttach, rehost, withAttach } from './attach';
@@ -41,6 +42,7 @@ const legGapOf = (figure: Figure): number => {
   return xs.length > 1 ? Math.max(...xs) - Math.min(...xs) : 0.1;
 };
 import { thighen } from './thigh';
+import { withAnatomy } from './anatomy';
 import { applyOverrides } from './tweak';
 import { wigOf } from './wig';
 import {
@@ -449,12 +451,18 @@ function armJoints(dir: V3, straight: boolean) {
 }
 
 /** 一条手臂；r 是粗细倍率。分指的手不在这里：它是接上去的现成网格（armGrafts）。end：末端接手还是脚（手脚互换） */
-function armPrims(side: LR, dir: V3, r: number, hands: HandStyle, straight: boolean, end: LimbEnd): Prim[] {
+function armPrims(side: LR, dir: V3, r: number, hands: HandStyle, straight: boolean, end: LimbEnd, stacked: boolean): Prim[] {
   const { elbow, fore, wrist } = armJoints(dir, straight);
+  // 肩峰留在关节上，三角肌顺着上臂收进去。前臂最厚处靠肘，过了这段仍照原来的手腕粗细缝手。
+  // 长轴跟着骨头，手臂加粗时只加横向的肉，肩头往里伸的长度也要够盖住关节。
+  // 上下好几排时，相邻的肩头和腋下之间要留出躯干的过渡带，避免抬上排手臂时拖动下排。
+  const cap = (stacked ? 0.048 : 0.052) * r;
+  const reach = stacked ? 0.028 : 0.035;
   return [
-    ball('Shoulder', 0.052 * r, O),
-    cone('UpperArm', O, elbow, 0.044 * r, 0.036 * r),
-    cone('Forearm', elbow, wrist, 0.036 * r, 0.025 * r),
+    cone('UpperArm', O, elbow, 0.044 * r, 0.033 * r),
+    { kind: 'ellipsoid', name: 'Shoulder', center: mul(dir, reach), radii: [cap, cap + reach, cap], quat: quatBetween(DOWN, dir), soft: 0.018 * r },
+    cone('Forearm', elbow, wrist, 0.033 * r, 0.025 * r),
+    { kind: 'ellipsoid', name: 'ForearmMuscle', center: lerp(elbow, wrist, 0.31), radii: [0.037 * r, 0.096, 0.037 * r], quat: quatBetween(DOWN, fore), soft: 0.014 * r },
     ...(end === 'foot' ? armFootPrims(wrist, fore, r) : hands === 'fingers' ? [] : handPrims(handFrame(wrist, fore, side), r, hands)),
   ];
 }
@@ -809,16 +817,61 @@ export function beastLift(form: LegForm): V3 {
  */
 export function planFigure(spec: BodySpec): Figure {
   // 胯上有两个以上胸腔（复制出来的）时照好几个上半身那样并排摆开（见 torsos.ts 的 seatRibcages）
-  return seatRibcages(withAttach(beforeAttach(spec), spec.blocks?.attach));
+  const figure = seatRibcages(withAttach(beforeAttach(spec), spec.blocks?.attach));
+  // 复制后的实例用自己的接法，不继承原件的手动设置。
+  return spec.blocks?.added.length ? withJoins(figure, spec) : figure;
+}
+
+function withJoins(figure: Figure, spec: BodySpec): Figure {
+  if (!spec.smartFusion || spec.bodyStyle === 'character') return figure;
+  // 围成一圈（含前后排）让相邻的人共用接缝，腿和胯还可能共用一套切面，保留专用算法。
+  const shared = ringActive(spec);
+  const contact = !shared && spec.meshMode === 'fused' && spec.headContact?.enabled && spec.headContact.softness > 0 && spec.blend > 0
+    && figure.parts.filter((p) => p.type === 'head' && canSetJoin(p) && (spec.overrides[p.name]?.join ?? 'auto') === 'auto').length >= 2;
+  const parts = figure.parts.map((part): Part => {
+    if (!canSetJoin(part)) return part;
+    const join = spec.overrides[part.name]?.join ?? 'auto';
+    if (shared && join === 'auto') return part;
+    if (contact && part.type === 'head' && join === 'auto') return { ...part, join, headContact: spec.headContact };
+    // 复制体块会再经过这里，改成手动接法的副本要清掉原件带来的实验参数。
+    if (part.headContact) {
+      const { headContact: _contact, ...rest } = part;
+      return { ...rest, join };
+    }
+    return { ...part, join };
+  });
+  return { ...figure, parts };
+}
+
+/** 同一个头上的多张脸本来就要合在一起。只挖缝的腿也不算独立肢体。 */
+export function canSetJoin(part: Part): boolean {
+  return part.type === 'arm' || part.type === 'tail' || part.type === 'wing'
+    || (part.type === 'head' && !!part.bones?.length)
+    || (part.type === 'leg' && !!part.bones?.some((bone) => /^Foot/.test(bone.name)));
 }
 
 /** 还没套缝合的样子（自动摆位加上手工复制的体块）：各个部件上的接口照它算（见 sockets.ts 的 socketMap、attach.ts 的 withAttach） */
 export function beforeAttach(spec: BodySpec): Figure {
-  return withBlocks(layoutFigure(spec), spec.blocks?.added, spec.overrides);
+  const templates: Figure[] = [];
+  return withBlocks(layoutFigure(spec), spec.blocks?.added, spec.overrides, (tip) => {
+    const index = tip && (spec.armEnd !== 'hand' || spec.legEnd !== 'foot') ? 1 : 0;
+    if (templates[index]) return templates[index];
+    const base = defaultSpec();
+    templates[index] = layoutFigure({
+      ...base, bodyStyle: spec.bodyStyle, gender: spec.gender, shape: spec.shape, hands: spec.hands,
+      fingers: spec.fingers, toes: spec.toes, armEnd: tip ? 'hand' : spec.armEnd, legEnd: tip ? 'foot' : spec.legEnd,
+      counts: { ...base.counts, tails: 1, wingPairs: 1 },
+    });
+    return templates[index];
+  });
 }
 
 /** 摆位，再套上手动微调：界面、网格、导出用的都是这个结果 */
 export function buildFigure(given: BodySpec): Figure {
+  return withSculpt(buildShape(given), given);
+}
+
+function buildShape(given: BodySpec): Figure {
   if (!wantsTrunk(given) || !given.overrides[TRUNK_PART]) return withTrunk(tweaked(given), given).figure;
   // 上半身要换成一整块（「楚云萱躯干」，见 trunk.ts）：它自己的手动微调在换好以后才套，整个上半身一起走
   const { [TRUNK_PART]: _own, ...rest } = given.overrides;
@@ -963,8 +1016,23 @@ export function layoutFigure(given: BodySpec): Figure {
   const figure = ownLimbs(layoutEnds(given), given);
   // 大腿粗细：每条人腿的大腿照滑块加粗、收细（见 thigh.ts）
   const k = given.shape.thighs;
-  if (Math.abs(k - 1) < 1e-6) return figure;
-  return { ...figure, parts: figure.parts.map((p) => (p.type === 'leg' ? thighen(p, k) : p)) };
+  const strength = given.bodyStyle === 'character' ? 0 : given.shape.anatomy;
+  const resize = Math.abs(k - 1) >= 1e-6;
+  const correct = given.bodyStyle === 'character' ? 0 : given.shape.poseCorrect;
+  if (!resize && !strength && !correct) return withJoins(figure, given);
+  const parts = figure.parts.map((p) => {
+    const part = resize && p.type === 'leg' ? thighen(p, k) : p;
+    const shaped = strength ? withAnatomy(part, strength) : part;
+    if (!correct) return shaped;
+    if (p.type === 'torso' || (p.type === 'lower' && p.bones?.some((b) => /^LowerBody/.test(b.name)))) {
+      const { build, waist, hips } = given.shape;
+      return { ...shaped, poseCorrect: { strength: correct, girth: build, waist, hips } };
+    }
+    const humanLeg = p.type === 'leg' && p.prims.some((q) => q.name === 'Shin' || (q.kind === 'grid' && q.grid === 'anime/leg'));
+    if (p.type !== 'arm' && !humanLeg) return shaped;
+    return { ...shaped, poseCorrect: { strength: correct, girth: given.shape.limbs * Math.sqrt(given.shape.build) } };
+  });
+  return withJoins({ ...figure, parts }, given);
 }
 
 /** 自动摆位，手臂、腿的末端都照统一的设法 */
@@ -1210,12 +1278,16 @@ function layoutMannequin(spec: BodySpec): Figure {
     { y: shoulderY + 0.062, w: neckSpread * 0.8 + 0.05, d: 0.05 + neckBack / 2, z: -0.013 - neckBack / 2 },
   );
   const rings = smoothRings(keys);
+  const joints = jointRings(keys);
   const at = (y: number) => ringAt(rings, y);
 
   // 人马 / 蛛形：上半身抬高、前移，坐在兽身的前端
   const lift = beastLift(form);
   const TORSO = 'Torso';
-  const torso: Prim[] = [{ kind: 'loft', name: 'Torso', rings }];
+  const torso: Prim[] = [{
+    kind: 'loft', name: 'Torso', rings,
+    ...(sh.anatomy && spec.bodyStyle !== 'character' ? { anatomy: { strength: sh.anatomy, shoulderY } } : {}),
+  }];
   if (necks > 1) {
     // 几根脖子的根并在一起：垫一团软的把它们连成一片，像斜方肌那样，不是一根根单独戳在肩膀上
     torso.push(mass('NeckWeb', [neckSpread + 0.03, 0.04, 0.042 + neckBack / 2], [0, shoulderY + 0.058, -0.014 - neckBack / 2], 0.03));
@@ -1239,7 +1311,7 @@ function layoutMannequin(spec: BodySpec): Figure {
   ];
   for (let i = rows - 1; i >= 1; i--) levels.push([nthName('Chest', i), upperChestY - i * GAP]);
   levels.push(['UpperChest', upperChestY]);
-  const spineAt = (y: number): V3 => [0, y, at(y).z];
+  const spineAt = (y: number): V3 => [0, y, ringAt(joints, y).z];
   const spine = levels.map(([name, y], j) =>
     bone(name, spineAt(y), spineAt(j + 1 < levels.length ? levels[j + 1][1] : shoulderY + 0.04), j ? levels[j - 1][0] : undefined),
   );
@@ -1309,7 +1381,7 @@ function layoutMannequin(spec: BodySpec): Figure {
   const fanJoint = (i: number): V3 => {
     const shift = fanShift(c.armPairs - 1 - i, c.armPairs);
     const y = shoulderY - 0.035 + shift[1];
-    const r = at(y);
+    const r = ringAt(joints, y);
     return [r.w - 0.006 + shift[0], y, r.z - 0.004 + shift[2]];
   };
   // 肩部聚拢、自然下垂：最贴身的那一对能垂多直，要看它往下经过的地方有什么挡着（都在躯干自己的坐标里）：
@@ -1358,7 +1430,7 @@ function layoutMannequin(spec: BodySpec): Figure {
     if (stacked) {
       // 沿躯干上下排：越往下越收拢，前后错开。蛛形下身的腿在两侧高高拱起，手臂就少收拢、少前摆一些
       const y = shoulderY - 0.035 - i * GAP;
-      const r = at(y);
+      const r = ringAt(joints, y);
       joint = [r.w - 0.006, y, r.z - 0.004];
       theta = (form === 'spider' ? Math.max(48 - i * 2 + armLift, floorAt(joint)) : 48 - i * 6 + armLift) * DEG;
       phi = mid * (form === 'spider' ? 0.1 : 0.2);
@@ -1384,8 +1456,11 @@ function layoutMannequin(spec: BodySpec): Figure {
     }
     // 上下排的手臂各接在自己那一节胸腔上；聚拢在肩部的都接在最上面一节
     const armParent = stacked && i ? nthName('Chest', i) : 'UpperChest';
+    // 聚拢时粗前臂要多错开一点。直接加前后分量，手臂接近垂直时也能留出间距。
+    const spread = stacked || tPose ? 0 : mid * Math.min(0.3, 0.27 * Math.max(0, armR - 1));
     for (const side of SIDES) {
-      const dir = armDirection(side, theta, phi);
+      const aim = armDirection(side, theta, phi);
+      const dir = spread ? norm(add(aim, [0, 0, spread])) : aim;
       parts.push({
         name: `Arm_${pad(i + 1)}_${tag(side)}`,
         type: 'arm',
@@ -1396,7 +1471,7 @@ function layoutMannequin(spec: BodySpec): Figure {
         // 手动调长短粗细时，「长」沿着手臂的方向
         axes: quatBetween(DOWN, dir),
         material: 'clay',
-        prims: armPrims(side, dir, armR, spec.hands, tPose, spec.armEnd),
+        prims: armPrims(side, dir, armR, spec.hands, tPose, spec.armEnd, stacked && c.armPairs > 1),
         ...(spec.hands === 'fingers' && spec.armEnd === 'hand' ? { grafts: armGrafts(side, dir, armR, tPose, i, spec.fingers) } : {}),
         bones: armBones(side, dir, tPose, i, joint[0], armParent, spec.hands, armR, spec.fingers, spec.armEnd),
         ...(bindTo[i] ? { bind: quatBetween(dir, armDirection(side, bindTo[i]!.theta, bindTo[i]!.phi)) } : {}),

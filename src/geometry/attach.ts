@@ -13,12 +13,9 @@ import { hostBoneAt } from './hostBone';
 
 type Attach = Readonly<Record<string, Attached>>;
 
-/** 最多往上数这么多层父部件：万一绕成了圈也停得下来 */
-const DEEP = 32;
-
 /** name 是不是 ancestor 自己、或者长在它上面（往上数任何一层） */
 function under(parentOf: ReadonlyMap<string, string | undefined>, name: string, ancestor: string): boolean {
-  for (let at: string | undefined = name, guard = 0; at !== undefined && guard < DEEP; at = parentOf.get(at), guard++) if (at === ancestor) return true;
+  for (let at: string | undefined = name, guard = 0; at !== undefined && guard < parentOf.size; at = parentOf.get(at), guard++) if (at === ancestor) return true;
   return false;
 }
 

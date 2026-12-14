@@ -1,4 +1,5 @@
 {
+  "小腿": "Lower leg",
   "素体里没有关节 {name}": "The anime body has no joint {name}",
   "躯干起伏参考了「Woman」© Fly_jkey（sketchfab.com/3d-models/woman-b303b7606140480f8335cda121b9607c），CC BY 4.0": "Torso contours reference \"Woman\" © Fly_jkey (sketchfab.com/3d-models/woman-b303b7606140480f8335cda121b9607c), CC BY 4.0",
   "素体数据": "anime body data",
@@ -127,6 +128,8 @@
   "胯宽": "Hip width",
   "四肢粗细": "Limb thickness",
   "大腿粗细": "Thigh thickness",
+  "解剖细节": "Anatomical detail",
+  "姿势关节修正": "Joint correction",
   "躯干长短": "Torso length",
   "手臂长短": "Arm length",
   "腿长短": "Leg length",

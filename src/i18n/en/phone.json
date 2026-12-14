@@ -1,4 +1,10 @@
 {
+  "撤销、重做、冻结": "Undo, redo, freeze",
+  "配色加载失败，请重新选择或切回预设。": "Could not load colors. Try again or choose a preset.",
+  "请输入六位色号，例如 #6750A4。": "Enter a six-digit hex color such as #6750A4.",
+  "青绿": "Teal",
+  "玫红": "Rose",
+  "琥珀": "Amber",
   "更多": "More",
   "正面、侧面、背面、斜侧，显示骨骼": "Front, side, back, 3/4 views; show bones",
   "导出白模、带骨骼 GLB、VRM、OBJ、STL、截图": "Export base mesh, rigged GLB, VRM, OBJ, STL, PNG",

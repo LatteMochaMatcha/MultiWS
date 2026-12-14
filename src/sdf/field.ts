@@ -8,6 +8,7 @@
  * 纯计算，不碰 DOM，在 Web Worker 和单元测试里都能跑。
  */
 import {
+  type Cone,
   type Figure,
   type Fork,
   type Loft,
@@ -23,9 +24,13 @@ import {
 } from '../geometry/figure';
 import { WING_OUTLINE, sampleTube, tubeCurve, tubeTipRadius } from '../geometry/shapes';
 import { ringAt } from '../geometry/torso';
+import { worldMarks } from '../model/sculpt';
+import { type BrushField, effectAt, installBrushes, seamDistance } from './sculpt';
+import { limbRelief, torsoRelief } from '../geometry/anatomy';
 import { type Quat, type V3, Q_ID, add, mat3Apply, mul, quatMul, rotate } from '../geometry/vec';
 import { forkWarp } from './fork';
 import { chestDist, getGrid, gridDist } from './grids';
+import { type Joint, blendHeads, markJoints, protectContact, rootWeight } from './joints';
 
 export type Dist = (x: number, y: number, z: number) => number;
 
@@ -81,6 +86,11 @@ export const M_SOFT = 1;
 export const M_CUT = 2;
 
 export interface CompiledField {
+  brush?: BrushField;
+  /** 需要跨次复用时再展开每个基本体的完整输入，顺序与求值一致。 */
+  blockInputs?: () => string[];
+  /** 姿势之间只复用同一副身体的数据。 */
+  blockScope?: () => string;
   count: number;
   /** 每个基本体的种类 */
   type: Uint8Array;
@@ -100,6 +110,7 @@ export interface CompiledField {
    */
   root: Float64Array;
   rooted: boolean;
+  joints?: (Joint | undefined)[];
   data: Float64Array;
   custom: (Dist | null)[];
   /** 每个基本体的包围盒：minX minY minZ maxX maxY maxZ */
@@ -150,6 +161,9 @@ export interface Clearance {
 
 /** 一个还没排进场里的基本体（摆好姿势以后的距离场 posedField.ts 也要自己拼这个） */
 export interface Draft {
+  /** 自定义距离函数捕获的造型参数。不能拿函数的源码或包围盒代替。 */
+  input?: () => string;
+  joint?: Joint;
   type: number;
   group: number;
   nums: number[];
@@ -338,8 +352,9 @@ function loftDist(p: Loft): { fn: Dist; min: V3; max: V3 } {
     d[i] = r.d;
     zc[i] = r.z;
     maxW = Math.max(maxW, r.w);
-    minZ = Math.min(minZ, r.z - r.d);
-    maxZ = Math.max(maxZ, r.z + r.d);
+    const depth = p.anatomy ? r.d * (1 + 0.2 * p.anatomy.strength) : r.d;
+    minZ = Math.min(minZ, r.z - depth);
+    maxZ = Math.max(maxZ, r.z + depth);
   }
   const span = y1 - y0;
   const fn: Dist = (x, y, z) => {
@@ -348,9 +363,12 @@ function loftDist(p: Loft): { fn: Dist; min: V3; max: V3 } {
     const i = t >= n ? n - 1 : Math.floor(t);
     const f = t - i;
     const rw = w[i] + (w[i + 1] - w[i]) * f;
-    const rd = d[i] + (d[i + 1] - d[i]) * f;
+    let rd = d[i] + (d[i + 1] - d[i]) * f;
     const pz = z - (zc[i] + (zc[i + 1] - zc[i]) * f);
     const ux = x / rw;
+    if (p.anatomy) {
+      rd *= 1 + p.anatomy.strength * torsoRelief(Math.abs(ux), pz > 0, p.anatomy.shoulderY - y, y - 1.115);
+    }
     const uz = pz / rd;
     const k0 = Math.sqrt(ux * ux + uz * uz);
     let side: number;
@@ -365,6 +383,59 @@ function loftDist(p: Loft): { fn: Dist; min: V3; max: V3 } {
     return Math.max(side, y0 - y, y - y1);
   };
   return { fn, min: [-maxW, y0, minZ], max: [maxW, y1, maxZ] };
+}
+
+/** 圆台的距离。带肌肉起伏的圆台也直接算，省去每次采样再跑一遍整组融合。 */
+function coneAt(data: Float64Array, o: number, x: number, y: number, z: number): number {
+  const pax = x - data[o];
+  const pay = y - data[o + 1];
+  const paz = z - data[o + 2];
+  const bax = data[o + 3];
+  const bay = data[o + 4];
+  const baz = data[o + 5];
+  const l2 = data[o + 6];
+  const rr = data[o + 7];
+  const a2 = data[o + 8];
+  const il2 = data[o + 9];
+  const yy = pax * bax + pay * bay + paz * baz;
+  const zz = yy - l2;
+  const qx = pax * l2 - bax * yy;
+  const qy = pay * l2 - bay * yy;
+  const qz = paz * l2 - baz * yy;
+  const x2 = qx * qx + qy * qy + qz * qz;
+  const y2 = yy * yy * l2;
+  const z2 = zz * zz * l2;
+  const k = Math.sign(rr) * rr * rr * x2;
+  if (Math.sign(zz) * a2 * z2 > k) return Math.sqrt(x2 + z2) * il2 - data[o + 11];
+  else if (Math.sign(yy) * a2 * y2 < k) return Math.sqrt(x2 + y2) * il2 - data[o + 10];
+  else return (Math.sqrt(x2 * a2 * il2) + yy * rr) * il2 - data[o + 10];
+}
+
+/** 人台四肢和颈部。沿本地骨轴定位，即使把整个部件转过来，肘尖和膝盖也跟着转。 */
+export function sculptedCone(p: Cone, minRadius: number): { fn: Dist; min: V3; max: V3 } {
+  const ra = Math.max(p.ra, minRadius);
+  const rb = Math.max(p.rb, minRadius);
+  const base = coneDraft(0, p.a, p.b, ra, rb);
+  const data = new Float64Array(base.nums);
+  const fallback = base.type === T_CONE ? null : draftDist(base);
+  const [ax, ay, az] = p.a;
+  const dx = p.b[0] - ax;
+  const dy = p.b[1] - ay;
+  const dz = p.b[2] - az;
+  const inv = 1 / Math.max(1e-12, dx * dx + dy * dy + dz * dz);
+  const strength = p.anatomy ?? 0;
+  const fn: Dist = (x, y, z) => {
+    if (fallback) return fallback(x, y, z);
+    const distance = coneAt(data, 0, x, y, z);
+    if (distance > 0.05) return distance;
+    const t = ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) * inv;
+    const r = ra + (rb - ra) * Math.min(1, Math.max(0, t));
+    const h = limbRelief(p.name, t, (z - az - t * dz) / r, (x - ax - t * dx) / r);
+    return distance - h * strength * Math.min(1.4, r / 0.04) * Math.min(1, (0.05 - distance) / 0.02);
+  };
+  const b = base.box;
+  const pad = strength * 0.017;
+  return { fn, min: [b[0] - pad, b[1] - pad, b[2] - pad], max: [b[3] + pad, b[4] + pad, b[5] + pad] };
 }
 
 /** 翅膀：轮廓多边形拉出厚度，棱边倒圆 */
@@ -451,6 +522,11 @@ function primDrafts(p: Prim, xf: WorldXf, group: number, minR: number, out: Draf
     case 'cone': {
       // 挖掉的东西不需要按网格精度加粗
       const min = p.cut ? 0 : minR;
+      if (p.anatomy) {
+        const d = sculptedCone(p, min / s);
+        out.push(asMass(customDraft(group, xf, d.fn, d.min, d.max), p, xf));
+        break;
+      }
       out.push(
         asMass(coneDraft(group, xfPoint(xf, p.a), xfPoint(xf, p.b), Math.max(p.ra * s, min), Math.max(p.rb * s, min)), p, xf),
       );
@@ -593,9 +669,49 @@ export function compilePartField(part: Part, xf: WorldXf, cuts?: readonly { part
   return pack(drafts, [0]);
 }
 
-export function pack(drafts: Draft[], groupK: number[]): CompiledField {
+/**
+ * 挨在一起的头先各自算完下巴、眼窝等细节，再彼此比较。
+ * 否则这颗头的下颌可能与隔壁的颅骨做圆角，在两张脸之间拉出一小条桥。
+ * 单块格子不必再包一层；只有多颗独立头时才需要这样做。
+ */
+function separateHeads(drafts: Draft[]): Draft[] {
+  const heads = new Map<Joint, Draft[]>();
+  for (const d of drafts) {
+    if (d.joint?.type !== 'head' || d.group !== GROUP_INDEX.get('head')) continue;
+    const list = heads.get(d.joint);
+    if (list) list.push(d);
+    else heads.set(d.joint, [d]);
+  }
+  if (heads.size < 2) return drafts;
+  const out: Draft[] = [];
+  for (const d of drafts) {
+    const own = d.joint && heads.get(d.joint);
+    if (!own || own.length === 1) {
+      out.push(d);
+      continue;
+    }
+    if (d !== own[0]) continue;
+    const head = pack(own.map((p) => ({ ...p, joint: undefined, root: undefined, group: 0 })), [0]);
+    out.push({
+      type: T_CUSTOM, group: d.group, joint: d.joint, owner: d.owner, root: d.root,
+      input: () => JSON.stringify(own.map(draftInput)),
+      nums: [], box: [...head.min, ...head.max], k: head.kMax,
+      custom: (x, y, z) => fieldAt(head, x, y, z),
+    });
+  }
+  return out;
+}
+
+/** 只给头之间的圆角加宽。全身默认 2 cm 时，头部达到对比图里 3.5 cm 的效果。 */
+const headRadius = (k: number) => Math.max(k, Math.min(k * 1.75, 0.035 * GROUP_BLEND.head!)) * 1.6;
+
+function draftInput(d: Draft): string {
+  return JSON.stringify([d.type, d.group, d.mode, d.k, d.fade, d.root, d.joint, d.nums, d.input?.()]);
+}
+
+export function pack(drafts: Draft[], groupK: number[], reusable = false): CompiledField {
   // 每组里先是硬接的，再是圆滑加上去的，最后是挖掉的；求值时就按这个顺序累计
-  const sorted = drafts
+  const sorted = separateHeads(drafts)
     .map((d, i) => ({ d, i }))
     .sort((a, b) => a.d.group - b.d.group || (a.d.mode ?? 0) - (b.d.mode ?? 0) || a.i - b.i);
   const count = sorted.length;
@@ -619,6 +735,7 @@ export function pack(drafts: Draft[], groupK: number[]): CompiledField {
     min: [BIG, BIG, BIG],
     max: [-BIG, -BIG, -BIG],
   };
+  if (reusable) field.blockInputs = () => sorted.map(({ d }) => draftInput(d));
   const owned = new Map<number, number[]>();
   sorted.forEach(({ d }, i) => {
     field.type[i] = d.type;
@@ -629,7 +746,10 @@ export function pack(drafts: Draft[], groupK: number[]): CompiledField {
     if (d.root) {
       field.root.set(d.root, i * FADE);
       field.rooted = true;
+      if (d.root[5]) field.kMax = Math.max(field.kMax, d.root[5] * groupK[d.group]);
     }
+    if (d.joint) (field.joints ??= new Array(count))[i] = d.joint;
+    if (d.joint?.contact) field.kMax = Math.max(field.kMax, headRadius(groupK[d.group]));
     field.kMax = Math.max(field.kMax, d.k ?? 0);
     field.data.set(d.nums, i * STRIDE);
     field.custom[i] = d.custom;
@@ -690,19 +810,33 @@ export function compileField(figure: Pick<Figure, 'parts' | 'scale'>, options: F
   const xfs = worldTransforms(figure);
   const minR = options.minRadius ?? 0;
   const drafts: Draft[] = [];
-  for (const part of figure.parts) {
+  const owners: number[] = [];
+  const smart = figure.parts.some((p) => p.join);
+  const painted = figure.parts.some((p) => p.sculpt?.length);
+  for (const [index, part] of figure.parts.entries()) {
     const group = GROUP_INDEX.get(part.fuseAs ?? part.type);
     if (group === undefined || part.material === 'eye') continue;
     const xf = xfs.get(part.name)!;
     const from = drafts.length;
     partDrafts(part, xf, group, minR, drafts);
+    if (painted) for (let i = from; i < drafts.length; i++) drafts[i].owner = index;
+    // 自定义距离（格子、曲线、拉伸等）由部件的原始形状、变换、当前精度一起决定。
+    let key: string | undefined;
+    for (let i = from; i < drafts.length; i++) if (drafts[i].custom) {
+      drafts[i].input = () => (key ??= JSON.stringify([part.prims, part.stretch, part.resize, part.axes, xf, minR])) + '#' + (i - from);
+    }
+    if (smart) while (owners.length < drafts.length) owners.push(index);
     const root = REST_ROOT_BLEND[part.type];
     if (root) for (let i = from; i < drafts.length; i++) drafts[i] = { ...drafts[i], root: [...xf.pos, root[0] * xf.scale, root[1] * xf.scale] };
   }
-  return pack(
+  if (smart) markJoints(figure.parts, drafts, owners, xfs, minR);
+  const field = pack(
     drafts,
     GROUPS.map((t) => options.blend * (GROUP_BLEND[t] ?? 1)),
+    true,
   );
+  if (painted) installBrushes(field, worldMarks(figure.parts, xfs));
+  return field;
 }
 
 /** 直接用一个距离函数当场（测试网格化时用） */
@@ -724,7 +858,19 @@ export function smin(a: number, b: number, k: number): number {
  * 在一个点上求场的值，只看 list 里列出的前 n 个基本体（list 要按下标升序，也就是按组排好）。
  */
 export function evalPrims(f: CompiledField, list: ArrayLike<number>, n: number, x: number, y: number, z: number): number {
-  const d = foldPrims(f, list, n, x, y, z);
+  const e = f.brush && effectAt(f.brush, x, y, z);
+  let d = e ? foldPrims(f, list, n, x - e.dx, y - e.dy, z - e.dz, e.seam) - e.height : foldPrims(f, list, n, x, y, z);
+  if (e?.smooth) {
+    // 六向邻域平均，邻点包含已有的雕刻，不能再递归平滑。
+    const h = e.step;
+    const side = (a: number, b: number, c: number) => {
+      const s = effectAt(f.brush!, a, b, c, true);
+      return s ? foldPrims(f, list, n, a - s.dx, b - s.dy, c - s.dz, s.seam) - s.height : foldPrims(f, list, n, a, b, c);
+    };
+    const avg = (side(x - h, y, z) + side(x + h, y, z) + side(x, y - h, z) + side(x, y + h, z)
+      + side(x, y, z - h) + side(x, y, z + h)) / 6;
+    d += (avg - d) * e.smooth;
+  }
   return f.clear === undefined ? d : cleared(f, f.clear, d, x, y, z);
 }
 
@@ -765,8 +911,13 @@ function cleared(f: CompiledField, clear: Clearance[], d: number, x: number, y: 
  * 把 list 里的基本体按组累计起来。
  * 这是整个网格化里最热的循环：圆台和椭球直接内联计算，其余走各自的函数。
  */
-function foldPrims(f: CompiledField, list: ArrayLike<number>, n: number, x: number, y: number, z: number): number {
-  const { type, group, mode, primK, fade, data, custom, groupK, root, rooted } = f;
+function foldPrims(f: CompiledField, list: ArrayLike<number>, n: number, x: number, y: number, z: number, seam = 0): number {
+  const { type, group, mode, primK, fade, data, custom, groupK, root, rooted, joints } = f;
+  // 一遍采样保留最近的两个不同部件，避免为了防粘连把整副身体再求一遍。
+  let first = -1, second = -1;
+  let a = BIG, b = BIG;
+  let other = BIG;
+  let closest = BIG, next = BIG, owner = -1;
   let d = BIG;
   let g = -1;
   let dg = BIG;
@@ -785,28 +936,7 @@ function foldPrims(f: CompiledField, list: ArrayLike<number>, n: number, x: numb
     const ty = type[i];
     const o = i * STRIDE;
     if (ty === T_CONE) {
-      const pax = x - data[o];
-      const pay = y - data[o + 1];
-      const paz = z - data[o + 2];
-      const bax = data[o + 3];
-      const bay = data[o + 4];
-      const baz = data[o + 5];
-      const l2 = data[o + 6];
-      const rr = data[o + 7];
-      const a2 = data[o + 8];
-      const il2 = data[o + 9];
-      const yy = pax * bax + pay * bay + paz * baz;
-      const zz = yy - l2;
-      const qx = pax * l2 - bax * yy;
-      const qy = pay * l2 - bay * yy;
-      const qz = paz * l2 - baz * yy;
-      const x2 = qx * qx + qy * qy + qz * qz;
-      const y2 = yy * yy * l2;
-      const z2 = zz * zz * l2;
-      const k = Math.sign(rr) * rr * rr * x2;
-      if (Math.sign(zz) * a2 * z2 > k) v = Math.sqrt(x2 + z2) * il2 - data[o + 11];
-      else if (Math.sign(yy) * a2 * y2 < k) v = Math.sqrt(x2 + y2) * il2 - data[o + 10];
-      else v = (Math.sqrt(x2 * a2 * il2) + yy * rr) * il2 - data[o + 10];
+      v = coneAt(data, o, x, y, z);
     } else if (ty === T_ELLIPSOID) {
       const px = x - data[o];
       const py = y - data[o + 1];
@@ -823,12 +953,54 @@ function foldPrims(f: CompiledField, list: ArrayLike<number>, n: number, x: numb
         const wx = ux * irx;
         const wy = uy * iry;
         const wz = uz * irz;
-        v = (k0 * (k0 - 1)) / Math.sqrt(wx * wx + wy * wy + wz * wz);
+        // 长椭球的轴线附近，这个近似会把到端头的距离当成深度，甚至比短半径还深。
+        // 真正到最近表面的距离不会超过短半径；否则前臂抬起、从肘部切开时内部的值会跳变。
+        v = Math.max(-data[o + 15], (k0 * (k0 - 1)) / Math.sqrt(wx * wx + wy * wy + wz * wz));
       }
     } else {
       v = custom[i]!(x, y, z);
+      // 拉伸、分叉会缩小格子的距离值。远在包围盒外的躯干不能因此参与手臂留缝，
+      // 否则相邻小块一个算它、一个跳过它，共用格点一正一负，网格上就会漏面。
+      if (joints && v > 0 && v < 0.04) {
+        const box = f.box, j = i * 6;
+        v = Math.max(v, box[j] - x, x - box[j + 3], box[j + 1] - y, y - box[j + 4], box[j + 2] - z, z - box[j + 5]);
+      }
     }
     const m = mode[i];
+    if (seam && m !== M_CUT && v < next) {
+      const id = f.brush!.owners[i];
+      if (v < closest) {
+        if (id !== owner) next = closest;
+        owner = id;
+        closest = v;
+      } else if (id !== owner) next = v;
+    }
+    if (joints && m !== M_CUT && v < 0.04) {
+      const joint = joints[i];
+      if (!joint) {
+        if (v < other) other = v;
+      } else if (v < a) {
+        const id = joint.id;
+        if (first >= 0 && id !== joints[first]!.id) {
+          b = a;
+          second = first;
+        }
+        a = v;
+        first = i;
+      } else if (v < b && joint.id !== joints[first]!.id) {
+        b = v;
+        second = i;
+      }
+    }
+    // 在头这一组内部处理，随后才和脖子、躯干融合。手动接法不参加。
+    if (m === M_HARD && win >= 0 && joints?.[i]?.contact && joints[win]?.contact) {
+      const left = joints[win]!;
+      const right = joints[i]!;
+      const next = blendHeads(dg, v, headRadius(groupK[g]), Math.min(left.scale, right.scale), right.contact!);
+      if (v < dg) win = i;
+      dg = next;
+      continue;
+    }
     if (m !== M_CUT && v < dg) win = i;
     if (m === M_HARD) {
       if (v < dg) dg = v;
@@ -856,23 +1028,19 @@ function foldPrims(f: CompiledField, list: ArrayLike<number>, n: number, x: numb
     }
   }
   if (g >= 0) d = smin(d, dg, rooted && win >= 0 ? rootBlend(groupK[g], root, win, x, y, z) : groupK[g]);
-  return d;
+  if (joints && second >= 0 && a < 0.01 && d < 0.01 && b - a < 0.036 && other > d) {
+    // 不许把第三方的表面（例如贴在这颗头上的兽耳）也削掉。
+    const kept = protectContact(d, a, b, joints[first]!, joints[second]!,
+      rootWeight(root, first * FADE, x, y, z), rootWeight(root, second * FADE, x, y, z));
+    d = Math.min(kept, other);
+  }
+  return seam && next < BIG ? seamDistance(d, seam, closest, next) : d;
 }
 
 /** 只在根部融合的部件：离根部越远，和别的类之间的圆角越小，出了范围就是硬接 */
 function rootBlend(k: number, root: Float64Array, i: number, x: number, y: number, z: number): number {
   const o = i * FADE;
-  const far = root[o + 4];
-  if (far <= 0) return k;
-  const dx = x - root[o];
-  const dy = y - root[o + 1];
-  const dz = z - root[o + 2];
-  const r = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  const near = root[o + 3];
-  if (r <= near) return k;
-  if (r >= far) return 0;
-  const t = (far - r) / (far - near);
-  return k * t * t * (3 - 2 * t);
+  return k * (root[o + 5] || 1) * rootWeight(root, o, x, y, z);
 }
 
 /** 在一个点上求整个场的值（不做任何裁剪，慢；摆位时找表面、测试和调试用） */

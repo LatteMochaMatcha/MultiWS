@@ -1,6 +1,9 @@
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from '@earendil-works/pi-ai';
 import type { Api, Model } from '@earendil-works/pi-ai';
-import { describe, expect, it } from 'vitest';
+import { googleProvider } from '@earendil-works/pi-ai/providers/google';
+import { describe, expect, it, vi } from 'vitest';
+import { loadSettings, saveSettings } from '../src/ai/settings';
+import { thinkingPlan } from '../src/ai/thinking';
 import { applyPatch, diffSpec, stateForModel } from '../src/ai/body';
 import { AiSession, MAX_TURNS, humanError } from '../src/ai/session';
 import type { AiEvent } from '../src/ai/session';
@@ -193,6 +196,101 @@ describe('AiSession（假服务商）', () => {
   });
 });
 
+describe('Gemini 思考档位', () => {
+  it('切换模型时，迟到的旧模型不会覆盖下一轮设置', async () => {
+    const models = createModels();
+    models.setProvider(googleProvider());
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    let calls = 0;
+    const session = new AiSession({
+      api: fakeWorkshop().api,
+      lang: 'zh',
+      resolve: async () => {
+        const first = ++calls === 1;
+        if (first) await slow;
+        const model = models.getModel('google', first ? 'gemini-pro-latest' : 'gemini-2.5-flash')!;
+        return { models, model, apiKey: 'test', route: 'direct' };
+      },
+    });
+    const old = session.prepare();
+    session.settingsChanged();
+    await session.prepare();
+    release();
+    await old;
+    expect(session.model?.id).toBe('gemini-2.5-flash');
+  });
+
+  it('按型号过滤关闭、极浅与超出范围的档位，纯开关不重复列出多个深度', () => {
+    const models = createModels();
+    models.setProvider(googleProvider());
+    const pro = models.getModel('google', 'gemini-pro-latest')!;
+    expect(thinkingPlan(pro, 'off')).toMatchObject({ levels: ['low', 'medium', 'high'], level: 'low' });
+    expect(thinkingPlan(pro, 'max').level).toBe('high');
+    const flash = models.getModel('google', 'gemini-3-flash-preview')!;
+    expect(thinkingPlan(flash, 'off').levels).toEqual(['minimal', 'low', 'medium', 'high']);
+    const binary: Model<'openai-completions'> = {
+      ...pro, api: 'openai-completions', thinkingLevelMap: undefined,
+      compat: { thinkingFormat: 'deepseek', supportsReasoningEffort: false },
+    };
+    expect(thinkingPlan(binary, 'medium')).toMatchObject({ levels: ['off', 'high'], level: 'high' });
+  });
+
+  it('同一轮多次调用的思考用量相加，不重复计入输出，未报告时留空', () => {
+    const [a, b] = turnsOf([
+      { role: 'user', content: '查看当前状态' },
+      { role: 'assistant', usage: { output: 54, reasoning: 40 }, stopReason: 'toolUse' },
+      { role: 'assistant', usage: { output: 30, reasoning: 21 }, stopReason: 'stop' },
+      { role: 'user', content: '谢谢' },
+      { role: 'assistant', usage: { output: 12 } },
+    ]);
+    expect(a.reasoningTokens).toBe(61);
+    expect(a.usage.output).toBe(84);
+    expect(b.reasoningTokens).toBeUndefined();
+  });
+
+  it('同一段对话换档：检查 pi 和 Google SDK 最后发出的 JSON，拦截请求，不用真钥匙', async () => {
+    const models = createModels();
+    models.setProvider(googleProvider());
+    const previous = loadSettings();
+    const sent: unknown[] = [];
+    const session = new AiSession({
+      api: fakeWorkshop().api,
+      lang: 'zh',
+      resolve: async (s) => ({
+        models, model: { ...models.getModel('google', s.model)!, baseUrl: 'http://127.0.0.1:1' }, apiKey: 'test', route: 'direct',
+      }),
+    });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = await new Request(input, init).json();
+      sent.push(body.generationConfig.thinkingConfig);
+      const data = { candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] };
+      return new Response('data: ' + JSON.stringify(data) + '\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+    try {
+      for (const model of ['gemini-pro-latest', 'gemini-3.1-pro-preview', 'gemini-3-flash-preview', 'gemini-2.5-pro', 'gemini-2.5-flash']) {
+        for (const thinking of ['off', 'low', 'medium', 'high'] as const) {
+          saveSettings({ provider: 'google', model, thinking });
+          session.settingsChanged();
+          await session.send('你好');
+        }
+        const configs = sent.splice(0);
+        if (model.includes('2.5')) {
+          const pro = model.endsWith('pro');
+          expect(configs, model).toEqual([pro ? 128 : 0, 2048, 8192, pro ? 32768 : 24576].map((thinkingBudget) =>
+            thinkingBudget ? { includeThoughts: true, thinkingBudget } : { thinkingBudget }));
+        } else {
+          expect(configs, model).toEqual([model.includes('flash') ? 'MINIMAL' : 'LOW', 'LOW', 'MEDIUM', 'HIGH'].map((thinkingLevel) =>
+            ({ includeThoughts: true, thinkingLevel })));
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      saveSettings(previous);
+    }
+  });
+});
+
 describe('对话：存、接着聊、重新生成、插话', () => {
   it('一轮干完存一次：标题、开轮的时间、花费都记下', async () => {
     const saved: Conversation[] = [];
@@ -208,11 +306,13 @@ describe('对话：存、接着聊、重新生成、插话', () => {
     expect(c.messages.some((m) => m.role === 'toolResult')).toBe(true);
   });
 
-  it('存下的对话打开以后接着聊：以前的消息原样交回给模型', async () => {
+  it('旧对话保留聊天内容，只发一次当前版系统提示', async () => {
     const saved: Conversation[] = [];
     const first = fakeSession(false, saved);
     first.faux.setResponses([fauxAssistantMessage([fauxText('记住了，你喜欢狐狸。')])]);
     await first.session.send('我喜欢狐狸');
+    expect(saved[0].messages[0].role).toBe('system');
+    Object.assign(saved[0].messages[0], { content: 'obsolete instructions' });
     const second = fakeSession(false, saved);
     second.session.open(saved[0]);
     let context = '';
@@ -224,6 +324,8 @@ describe('对话：存、接着聊、重新生成、插话', () => {
     ]);
     await second.session.send('那就加九条尾巴');
     expect(context).toContain('我喜欢狐狸');
+    expect(context).not.toContain('obsolete instructions');
+    expect(context.match(/OC Base Mesh Workshop/g)).toHaveLength(1);
     expect(context).toContain('记住了，你喜欢狐狸。');
     expect(turnsOf(second.session.messages, second.session.starts)).toHaveLength(2);
   });

@@ -9,7 +9,7 @@ import { graftMeshOf } from '../anime/grafts';
 import { FOOT_CUFF, FOOT_STUMP } from '../anime/foot';
 import { HAND_CUFF, HAND_STUMP } from '../anime/hand';
 import { ankleToWrist } from '../anime/swap';
-import { fieldFromFunction } from '../sdf/field';
+import { fieldFromFunction, sculptedCone } from '../sdf/field';
 import { chestDist, getGrid, gridDist } from '../sdf/grids';
 import { meshField } from '../sdf/surfaceNets';
 import {
@@ -27,6 +27,8 @@ import {
   shapeMatrix,
 } from './figure';
 import { WING_OUTLINE, tubeCurve, tubeRadius, tubeTipRadius } from './shapes';
+import { torsoRelief } from './anatomy';
+import { ringAt } from './torso';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const vec = (p: readonly number[]) => new THREE.Vector3(p[0], p[1], p[2]);
@@ -107,14 +109,23 @@ function tubeGeos(p: Tube) {
 
 /** 一摞椭圆截面放样成躯干，上下各封一个口 */
 function loftGeo(p: Loft) {
-  const { rings } = p;
-  const around = 44;
+  const { anatomy } = p;
+  // 解剖细节开启时在截面间插两圈，保留肚脐等小凹陷，不必把整块躯干重新体素化。
+  const rings = anatomy ? p.rings.flatMap((r, i) => {
+    if (!i) return [r];
+    const step = (r.y - p.rings[i - 1].y) / 3;
+    return [ringAt(p.rings, r.y - 2 * step), ringAt(p.rings, r.y - step), r];
+  }) : p.rings;
+  const around = anatomy ? 96 : 44;
   const pos: number[] = [];
   const idx: number[] = [];
   for (const r of rings) {
     for (let j = 0; j <= around; j++) {
       const t = -Math.PI / 2 + (j / around) * Math.PI * 2;
-      pos.push(r.w * Math.cos(t), r.y, r.z + r.d * Math.sin(t));
+      const u = Math.cos(t);
+      const v = Math.sin(t);
+      const h = anatomy ? anatomy.strength * torsoRelief(Math.abs(u), v > 0, anatomy.shoulderY - r.y, r.y - 1.115) : 0;
+      pos.push(r.w * u, r.y, r.z + r.d * (1 + h) * v);
     }
   }
   for (let i = 0; i < rings.length - 1; i++) {
@@ -175,6 +186,7 @@ function primGeos(p: Prim, cuff = 1, rough = false, tip?: Graft['mesh']): THREE.
       // 挖掉的体块（眼窝）只在融合网格里有意义
       return p.cut ? [] : [ellipsoidGeo(p)];
     case 'cone':
+      if (p.anatomy && !p.cut) return [surfaceGeo(sculptedCone(p, 0), rough ? 0.009 : 0.004)];
       return p.cut ? [] : coneGeos(p);
     case 'tube':
       return tubeGeos(p);
@@ -191,8 +203,11 @@ function primGeos(p: Prim, cuff = 1, rough = false, tip?: Graft['mesh']): THREE.
 
 /** 胸：只取胸根以内那一块，插进躯干一点（躯干在分部件时是平胸，见 anime/chest.ts） */
 function chestGeo(p: ChestShape, rough = false) {
-  const d = chestDist(p, true);
-  const mesh = meshField(fieldFromFunction(d.fn, d.min, d.max), rough ? ROUGH_CHEST : 0.004);
+  return surfaceGeo(chestDist(p, true), rough ? ROUGH_CHEST : 0.004);
+}
+
+function surfaceGeo(d: ReturnType<typeof sculptedCone>, voxel: number) {
+  const mesh = meshField(fieldFromFunction(d.fn, d.min, d.max), voxel);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));

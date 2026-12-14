@@ -18,7 +18,8 @@ import { type CompiledField, compilePartField } from './field';
 import { type Staged, VOXEL } from './fuse';
 import { type BakedChest, type ChestPlan, adoptChests, bakeChestLayers, bakedChests, keepChest, neededChests, planChest } from './grids';
 import { surfaceLocks, surfaceMoves } from './surfaceQuality';
-import { type FuseJob, type FuseResult, stageJob } from './job';
+import { type FuseJob, type FuseResult, runJob, stageJob } from './job';
+import type { BlockCache } from './incremental';
 import { t } from '../i18n';
 import {
   type BlockMemo,
@@ -119,6 +120,7 @@ export interface HelperLink {
 }
 
 export interface SpreadOptions {
+  cache?: BlockCache;
   /** 作废了没有（每算完一份看一眼） */
   cancelled: () => boolean;
   /** 让出一下，好把帮手交回来的消息、作废的消息收进来 */
@@ -467,16 +469,21 @@ export async function fuseSpread(id: number, job: FuseJob, helpers: readonly Hel
   // 一个帮手都没有的不用先烤，也没有要交给帮手的胸
   const used = helpers.length ? await bakeAhead(id, job, helpers, options) : new Set<string>();
   if (!used) return null;
-  if (job.voxel > VOXEL.preview) return stageJob(job).finish();
+  if (job.voxel > VOXEL.preview) return runJob(job, options.cache);
   let shared = false;
   /** 场的小块分给帮手算好，放进 memo；小块不多的不分（返回 undefined：收尾时照常现算）；作废了返回 null */
   const spreadField = async (field: CompiledField, voxel: number): Promise<BlockMemo | undefined | null> => {
     const plan = planBlocks(field, voxel);
     const blocks = blocksToEvaluate(plan);
-    if (blocks.length < MIN_BLOCKS) return undefined;
+    const reuse = options.cache?.prepare(field, plan, blocks);
+    const missing = reuse?.missing ?? blocks;
+    if (missing.length < MIN_BLOCKS) {
+      if (options.cancelled()) return null;
+      return reuse?.finish([evaluateBlocks(field, plan, missing)]);
+    }
     shared = helpers.length > 0;
-    const batches = await spreadBlocks(id, job, field, plan, blocks, helpers, options, used);
-    return batches && keepBlocks(plan, batches);
+    const batches = await spreadBlocks(id, job, field, plan, missing, helpers, options, used);
+    return batches && (reuse ? reuse.finish(batches) : keepBlocks(plan, batches));
   };
   /** 收尾。最后一步是表面校正的（静止的二次元素体），校正也分给帮手（顶点不多、没有帮手的照常一口气算完）；作废了返回 null */
   const finish = async <T>(staged: Staged<T>, memo: BlockMemo | undefined): Promise<T | null> => {

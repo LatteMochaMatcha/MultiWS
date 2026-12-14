@@ -13,6 +13,7 @@ import { fuseSkinned } from '../src/sdf/bindPose';
 import { compilePartField, fieldAt } from '../src/sdf/field';
 import { VOXEL, fuseParts } from '../src/sdf/fuse';
 import { legSlits } from '../src/sdf/legSlit';
+import { fusePosed, provideBind } from '../src/sdf/posedFuse';
 import { useAnimeBody } from './animeBody';
 import { useGenital } from './genital';
 
@@ -48,7 +49,7 @@ const squeezed = (): BodySpec =>
   );
 
 describe('哪些身体切', () => {
-  it('二次元素体的两条腿之间一刀；白模人台、摆了姿势要重新融合的（几条手臂挤在一个肩膀上、好几个上半身）不切', () => {
+  it('二次元素体的一对腿之间一刀，包括多上半身和扇形多臂；白模人台不切', () => {
     useAnimeBody();
     const one = slitsOf(make({}, { bodyStyle: 'anime' }));
     expect(one.length).toBe(1);
@@ -56,9 +57,49 @@ describe('哪些身体切', () => {
     expect(Math.abs(one[0].n[0])).toBeGreaterThan(0.95);
     expect(one[0].down[1]).toBeLessThan(-0.95);
     expect(slitsOf(make({}))).toEqual([]);
-    expect(slitsOf(make({ armPairs: 2 }, { bodyStyle: 'anime', armLayout: 'fan' }))).toEqual([]);
-    expect(slitsOf(make({ torsos: 2 }, { bodyStyle: 'anime' }))).toEqual([]);
+    expect(slitsOf(make({ armPairs: 2 }, { bodyStyle: 'anime', armLayout: 'fan' }))).toHaveLength(1);
+    expect(slitsOf(make({ torsos: 2 }, { bodyStyle: 'anime' }))).toHaveLength(1);
+    expect(slitsOf(make({ torsos: 2, legs: 4 }, { bodyStyle: 'anime', legLayout: 'humantaur' }))).toEqual([]);
   });
+
+  it('双上半身粗腿弓步：拖动和松手重新融合都不在两腿间拉膜，臀腿接缝没有长边', () => {
+    useAnimeBody();
+    const spec = make({ torsos: 2 }, {
+      bodyStyle: 'anime', blend: 0.0295, smartFusion: true,
+      shape: { ...defaultSpec().shape, thighs: 1.45, build: 1.1, torso: 1.24, legLength: 1.2 },
+    });
+    const { parts } = buildFigure(spec);
+    const { rig } = makeSolver(buildSkeleton({ parts, scale: 1 }).bones);
+    const state = restState(rig);
+    state.local[rig.hips] = quatEuler(0, 0.19, -0.08);
+    state.root = [0.17, -0.43, 0.24];
+    state.local[rig.index.get('UpperLeg_L')!] = quatEuler(-1.8, 0, 0.22);
+    state.local[rig.index.get('LowerLeg_L')!] = quatEuler(1.8, 0, 0);
+    state.local[rig.index.get('UpperLeg_R')!] = quatEuler(1.02, 0, -0.17);
+    const frame = forward(rig, state);
+    const pose = poseMatrices(rig, frame);
+    const [x, y, z] = frame.pos[rig.hips];
+    const options = { voxel: VOXEL.preview, blend: spec.blend };
+    const { mesh, skin } = fuseSkinned(parts, options);
+    provideBind(parts, spec.blend, { positions: mesh.positions, normals: mesh.normals, joints: skin.joints, weights: skin.weights });
+    const posed = fusePosed(parts, { ...options, pose });
+    const drag = { ...mesh, positions: mesh.positions.slice(), normals: mesh.normals.slice() };
+    skinVerticesDualInPlace(drag.positions, drag.normals, skin.joints, skin.weights, pose);
+    for (const { positions: p, triangles: tri, info } of [drag, posed]) {
+      expect(info.components).toBe(1);
+      let bridge = 0;
+      let longest = 0;
+      for (let i = 0; i < tri.length; i++) {
+        const a = tri[i] * 3;
+        if (Math.abs(p[a] - x) > 0.29 || p[a + 1] > y + 0.1 || p[a + 1] < y - 0.55) continue;
+        if (p[a + 1] < y - 0.25 && Math.abs(p[a + 2] - z) < 0.09 && Math.abs(p[a] - x) < 0.1) bridge++;
+        const b = tri[i % 3 === 2 ? i - 2 : i + 1] * 3;
+        longest = Math.max(longest, Math.hypot(p[a] - p[b], p[a + 1] - p[b + 1], p[a + 2] - p[b + 2]));
+      }
+      expect(bridge).toBe(0);
+      expect(longest).toBeLessThan(0.075);
+    }
+  }, 120_000);
 
   it('人腿人马三副胯各一刀，夹在大腿中间的阴茎根周围不另外挖（以前挖的球在腿张开时成了一道深沟）', () => {
     useAnimeBody();
@@ -115,7 +156,8 @@ describe('带权重融合', () => {
     };
 
     // 不切的话（照原样融合、照原样算权重）：两条大腿之间那一道跟着胯
-    const plain = fuseParts(figure.parts, { voxel: VOXEL.preview, blend: spec.blend });
+    // 对照组不先做智能留缝。下面带权重的实际网格仍开启智能融合。
+    const plain = fuseParts(buildFigure({ ...spec, smartFusion: false }).parts, { voxel: VOXEL.preview, blend: spec.blend });
     const old = skinVertices(unit, skeleton, plain.positions, plain.triangles);
     const before = inner(plain.positions, plain.bound ? plain.bound.start : plain.positions.length / 3, old.joints, old.weights);
     expect(before.held).toBeGreaterThan(20);

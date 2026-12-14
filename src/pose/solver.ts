@@ -32,6 +32,7 @@ export interface Solver {
   lockTorso?: boolean;
   /** 锁定的部位（见 model/poseLock.ts）：圆点不给，拖完换回拖之前的（相对父骨骼，见 solve.ts 的 keepLocked）。躯干锁了 lockTorso 也是 true */
   locked?: ReadonlySet<PoseRegion>;
+  lockedBones?: ReadonlySet<number>;
   /** 整个角色冻结：一点都不动，圆点一个不给 */
   lockAll?: boolean;
   /** 每根骨骼属于哪个部位（第一次用时照骨骼名算好留着） */
@@ -49,8 +50,9 @@ const T_POSE: Quat = quatBasis([1, 0, 0], [0, -1, 0], [0, 0, -1]);
  */
 const armFrame = (dir: V3, hinge: V3, side: number): Quat => quatMul(limbFrame(mul(dir, side), mul(hinge, side)), quatConj(T_POSE));
 
-export function makeSolver(bones: readonly RigBone[]): Solver {
+export function makeSolver(bones: readonly RigBone[], tilt?: PoseRig['tilt']): Solver {
   const rig = makeRig(bones);
+  if (tilt) rig.tilt = tilt;
   const limbs = findLimbs(rig);
   const own = new Map<number, Quat>();
   for (const limb of limbs) {
@@ -132,7 +134,8 @@ export function posingOf(solver: Solver, state: PoseState, keep?: Posing): Posin
   const root = tidyRoot(mul(state.root, 1 / rig.unit));
   const moved = state.local.map((q) => tidyQuat(q) !== null);
   if (root || moved.some(Boolean)) {
-    const frame = forward(rig, state);
+    // 整体倾斜独立保存，避免下次读取时又转一次。
+    const frame = forward(rig.tilt ? { ...rig, tilt: undefined } : rig, state);
     rig.names.forEach((name, j) => {
       if (main[j] || moved[j]) bones[name] = roundQuat(quatMul(frame.rot[j], frames[j]));
     });

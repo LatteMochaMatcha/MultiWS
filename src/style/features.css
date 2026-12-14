@@ -1,0 +1,188 @@
+/* 场景（角色清单、道具）、AI 助手。电脑、手机各自要改的地方在 desktop.css、phone.css。 */
+
+/* ---------- 「场景」那一栏的角色清单：名字（下面一行小字是哪种身体），往前、往后、锁、冻结、删掉 ---------- */
+.figure-list{display:flex;flex-direction:column;gap:6px}
+.figure-row{display:grid;grid-template-columns:minmax(0,1fr) repeat(5,auto);gap:2px;align-items:center;padding:4px;border-radius:var(--md-lg);background:var(--md-surface-container-low);transition:background-color var(--md-effects)}
+.figure-row.prop-row{grid-template-columns:minmax(0,1fr) repeat(3,auto)}
+.figure-pick{--st:var(--md-on-surface-rgb);display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-width:0;min-height:44px;font:inherit;text-align:left;padding:4px 12px;border:0;border-radius:var(--md-md);background-color:transparent;color:var(--md-on-surface);cursor:pointer}
+.figure-pick .figure-name{max-width:100%;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.figure-pick .figure-style{font-size:11.5px;color:var(--md-on-surface-variant)}
+.figure-row.on{background:var(--md-secondary-container)}
+.figure-row.on .figure-pick,.figure-row.on .figure-style,.figure-row.on .icon{color:var(--md-on-secondary-container)}
+.figure-row .icon{width:var(--ctl);height:var(--ctl);font-size:13px}
+.figure-row .icon:disabled{opacity:.38;cursor:default}
+.figure-pick:focus-visible{outline:var(--md-focus);outline-offset:-3px}
+/* 锁定、冻结（view/flagIcons.ts）：一把锁、一片雪花；开着的是按下去的样子。冻结的角色、道具名字淡一点 */
+.flag-ico{width:16px;height:16px;vertical-align:middle}
+.figure-row .icon.flag[aria-pressed="true"]{--st:var(--md-on-primary-rgb);background-color:var(--md-primary);color:var(--md-on-primary);border-radius:var(--md-md)}
+.figure-row .icon.flag[aria-pressed="true"]:disabled{opacity:.5}
+.figure-row.frozen .figure-name{color:var(--md-on-surface-variant);font-style:italic}
+#figureName,.props-panel .prop-name{width:100%}
+/* 场景：和别的角色穿插的提示、双人动作 */
+.clash-row{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:var(--md-lg);background:var(--md-warn-container)}
+.clash-note{margin:0;font-size:12.5px;line-height:1.5;color:var(--md-warn)}
+.clash-row .clash-note{color:var(--md-on-warn-container)}
+.clash-row .btn{color:var(--md-on-warn-container);border-color:currentColor}
+.pair-with{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--md-on-surface-variant)}
+.pair-with select{flex:1;min-width:0}
+.pair-presets{grid-template-columns:repeat(3,minmax(0,1fr))}
+
+/* ---------- 「道具」那一节（view/propsPanel.ts 现做的）：和别的栏一样一行一行隔开 ---------- */
+.props-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
+.props-panel>[hidden]{display:none}
+/* 道具的位置、尺寸常是「193.5」这样五位的数：格子窄，去掉上下小箭头、收一点边距才显示得全 */
+.props-panel .triple label{gap:3px}
+.props-panel .triple input{padding-inline:5px;-moz-appearance:textfield;appearance:textfield}
+.props-panel .triple input::-webkit-inner-spin-button,.props-panel .triple input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+/* 现成的家具：一格一件，上面是小图（素材读进来以后现画的），下面是名字 */
+.prop-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(66px,1fr));gap:8px}
+.prop-tile{--st:var(--md-on-surface-rgb);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:2px;min-height:48px;padding:8px 4px;font:inherit;font-size:12.5px;line-height:1.3;color:var(--md-on-surface);background-color:var(--md-surface-container);border:0;border-radius:var(--md-md);cursor:pointer;
+  transition:border-radius var(--md-spatial-fast),background-color var(--md-effects)}
+.prop-tile:active{border-radius:var(--md-xs)}
+.prop-tile:focus-visible{outline:var(--md-focus);outline-offset:2px}
+.prop-tile img{width:100%;max-width:56px;aspect-ratio:1;object-fit:contain;pointer-events:none}
+.prop-tile span{text-align:center;overflow-wrap:anywhere}
+.prop-tile small{font-size:11px;line-height:1.2;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
+.prop-tiles .note{grid-column:1/-1}
+/* 「我的」：第一格是「导入…」；导入过的每件右上角有个删除 */
+.prop-tile-add{background-color:transparent;border:1px dashed var(--md-outline);justify-content:center;color:var(--md-primary-ink)}
+.prop-tile-add b{font-size:22px;line-height:1;font-weight:400}
+.prop-tile-wrap{position:relative;display:flex}
+.prop-tile-wrap .prop-tile{flex:1;min-width:0}
+.prop-tile-del{position:absolute;top:2px;right:2px;display:grid;place-items:center;width:22px;height:22px;padding:0;font:inherit;font-size:11px;line-height:1;border:0;border-radius:50%;background-color:var(--md-surface-container-highest);color:var(--md-on-surface-variant);opacity:.75;cursor:pointer}
+.prop-tile-del:hover,.prop-tile-del:focus-visible{opacity:1}
+/* 手指点：看着还是这么小，能点中的地方往外放一圈 */
+@media (pointer:coarse){.prop-tile-del::after{content:"";position:absolute;top:-9px;right:-9px;bottom:-9px;left:-9px}}
+/* 导入素材的框 */
+.prop-import-stage{display:flex;align-items:center;justify-content:center;height:200px;border-radius:var(--md-lg);background:var(--md-surface-container-lowest)}
+.prop-import-stage img{max-width:100%;max-height:100%;object-fit:contain}
+.prop-import-stage img[hidden]{display:none}
+.prop-import-notes{margin:0;padding-left:1.2em}
+.prop-import .triple{grid-template-columns:3.6em repeat(3,minmax(0,1fr))}
+.prop-held{margin:0}
+/* 选中的道具设置里的「锁定」「冻结」：图标和字排在一行 */
+.prop-flags .btn{gap:6px}
+.prop-links{gap:6px}
+.prop-links>.btn{align-self:flex-start}
+
+/* ---------- AI 助手（src/ai/）：对话、输入框、设置 ---------- */
+.ai{display:flex;flex-direction:column;gap:10px;min-width:0}
+/* 顶栏上开关 AI 窗口的按钮：色调按钮，开着时换成主色 */
+.top-ai{--st:var(--md-on-secondary-container-rgb);flex:none;min-height:40px;padding:0 16px 0 12px;gap:8px;border-color:transparent;border-radius:20px;background-color:var(--md-secondary-container);color:var(--md-on-secondary-container);font-size:14px}
+.top-ai svg{width:18px;height:18px;stroke-width:1.8}
+.top-ai[aria-pressed="true"]{--st:var(--md-on-primary-rgb);background-color:var(--md-primary);color:var(--md-on-primary);border-radius:var(--md-md)}
+/* 窗口（src/ai/dock.ts）：电脑上浮在 3D 视图左边，手机上铺满整屏 */
+.ai-dock{grid-column:1;grid-row:2;align-self:stretch;justify-self:start;position:relative;z-index:4;margin:12px;min-height:0;width:min(400px,calc(100% - 24px));gap:0;background:var(--md-surface-container-low);border-radius:var(--md-xl);box-shadow:var(--md-elev-3);overflow:hidden}
+.ai-head{display:flex;align-items:center;gap:2px;padding:10px 10px 6px 12px;cursor:move;touch-action:none}
+.ai-title{--st:var(--md-on-surface-rgb);flex:1;min-width:0;height:36px;display:flex;align-items:center;text-align:left;font:inherit;font-size:16px;font-weight:600;color:var(--md-on-surface);background:none;border:0;padding:0 10px;border-radius:18px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-title:focus-visible{outline:var(--md-focus);outline-offset:-3px}
+.ai-icon{width:36px;height:36px;border-radius:18px}
+.ai-icon svg{width:20px;height:20px;stroke-width:1.8}
+.ai-icon[aria-pressed="true"]{--st:var(--md-on-secondary-container-rgb);background-color:var(--md-secondary-container);color:var(--md-on-secondary-container);border-radius:var(--md-md)}
+.ai-icon:disabled{opacity:.38;cursor:not-allowed}
+.ai-meta{padding:2px 22px 6px;font-size:11.5px;color:var(--md-on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-meta:empty{display:none}
+.ai-meta.warn{color:var(--md-warn);white-space:normal}
+.ai-view{flex:1;min-height:0;display:flex;flex-direction:column}
+.ai-list,.ai-settings-view{overflow-y:auto;padding:8px 16px 16px;gap:10px;scrollbar-width:thin;scrollbar-color:var(--md-outline-variant) transparent}
+.ai-log{display:flex;flex-direction:column;gap:8px;max-height:min(52vh,460px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--md-outline-variant) transparent}
+.ai-dock .ai-log{flex:1;max-height:none;padding:8px 16px 12px;gap:16px}
+.ai-turn{display:flex;flex-direction:column;gap:8px}
+/* 一句话一个气泡：自己说的靠右、主色容器；模型回的靠左、灰底。朝说话人那一角是小圆角 */
+.ai-msg{font-size:13.5px;line-height:1.55;border-radius:var(--md-lg-inc);padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.ai-msg.user{align-self:flex-end;max-width:88%;background:var(--md-primary-container);color:var(--md-on-primary-container);border-bottom-right-radius:var(--md-xs)}
+.ai-msg.bot{background:var(--md-surface-container-highest);color:var(--md-on-surface);white-space:normal;border-bottom-left-radius:var(--md-xs)}
+.ai-msg.sys{padding:0;font-size:12px;color:var(--md-on-surface-variant)}
+.ai-msg.steer{font-size:12.5px;opacity:.85}
+.ai-attach{opacity:.8}
+.ai-text.wait{color:var(--md-on-surface-variant)}
+.ai-text:empty{display:none}
+.ai-text p{margin:0 0 6px}
+.ai-text p:last-child{margin-bottom:0}
+.ai-text ul,.ai-text ol{margin:4px 0;padding-left:20px}
+.ai-text code,.ai-fold code{font-family:var(--f-mono);font-size:12px;padding:0 3px;border-radius:var(--md-xs);background:var(--md-surface-container-low)}
+.ai-note{margin-top:6px;font-size:12px;color:var(--md-on-surface-variant);white-space:normal}
+.ai-note.warn,.ai .note.warn{color:var(--md-warn)}
+.ai-note.err{color:var(--md-error);font-weight:500}
+.ai-changes{margin:4px 0 0;padding-left:18px;font-size:12px;white-space:normal}
+.ai-usage{font-size:11px;color:var(--md-on-surface-variant);font-family:var(--f-mono);white-space:normal}
+.ai-fold{margin:2px 0;font-size:12px;color:var(--md-on-surface-variant)}
+.ai-fold summary{width:fit-content;cursor:pointer;border-radius:var(--md-xs)}
+.ai-fold-body{margin-top:4px;padding:4px 10px;border-left:2px solid var(--md-outline-variant)}
+.ai-fold-label{margin-top:4px;font-size:11px}
+.ai-fold pre,.ai-text pre{margin:4px 0;padding:8px 10px;max-height:220px;overflow:auto;font-family:var(--f-mono);font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:var(--md-sm);background:var(--md-surface-container-low)}
+.ai-tool.bad summary{color:var(--md-error)}
+.ai-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;margin-top:8px}
+.ai-actions{display:flex;flex-wrap:wrap;gap:2px}
+/* 消息下面的小按钮（复制、重新生成、撤回）：矮一号 */
+.ai-actions .btn,.ai-conv-actions .btn,.ai-hello .btn{min-height:28px;padding:0 10px;border-radius:14px;font-size:12px}
+.ai-hello{display:flex;flex-direction:column;gap:10px;font-size:13px;color:var(--md-on-surface-variant)}
+.ai-hello p{margin:0}
+.ai-hello .btn{--st:var(--md-on-surface-variant-rgb);border-color:var(--md-outline-variant);border-radius:var(--md-sm);color:var(--md-on-surface-variant);white-space:normal;text-align:left;padding-block:4px}
+/* 输入区：圆角的大输入框，下面一排是「圈出来」、提示、停、发送 */
+.ai-compose{display:flex;flex-direction:column;gap:8px;padding:8px 12px 12px}
+.ai-input{min-height:56px;max-height:150px;resize:none;border:0;border-radius:var(--md-lg-inc);background-color:var(--md-surface-container-highest);padding:12px 16px;font-size:14px}
+.ai-input:focus{box-shadow:inset 0 0 0 2px var(--md-primary-ink)}
+.ai-compose-row{display:flex;align-items:center;gap:8px}
+.ai-compose-row .btn{min-height:36px;border-radius:18px}
+.ai-compose-row .btn.primary{padding-inline:20px}
+.ai-hint{flex:1;min-width:0;font-size:11.5px;color:var(--md-on-surface-variant)}
+.ai-mark-btn{padding-inline:10px}
+.ai-mark-btn svg{width:18px;height:18px;stroke:#e5322d}
+.ai-attachments{display:flex;flex-wrap:wrap;gap:6px}
+.ai-attachments:empty{display:none}
+.ai-chip{display:flex;align-items:center;gap:6px;max-width:100%;padding:4px 4px 4px 4px;font-size:12px;border:1px solid var(--md-outline-variant);border-radius:var(--md-md)}
+.ai-chip img{width:40px;height:40px;object-fit:cover;border-radius:var(--md-sm)}
+.ai-chip span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ai-chip-x{flex:none;width:24px;height:24px;padding:0;font-size:16px;line-height:1;color:var(--md-on-surface-variant);background:none;border:0;border-radius:50%;cursor:pointer}
+/* 对话里：圈了哪些部件、小图 */
+.ai-marked{margin-top:4px;font-size:12px;opacity:.9}
+.ai-pics{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.ai-pics img{width:72px;height:72px;object-fit:cover;border-radius:var(--md-sm);cursor:zoom-in}
+.ai-pics img.big{width:100%;height:auto;cursor:zoom-out}
+/* 对话列表 */
+.ai-list-top{display:flex;align-items:center;gap:12px}
+.ai-list-top .btn{min-height:40px;padding-inline:20px;border-radius:20px;white-space:nowrap}
+.ai-conv{display:flex;flex-direction:column;gap:6px;padding:10px 12px 8px 14px;border-radius:var(--md-lg);background:var(--md-surface-container)}
+.ai-conv.on{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.ai-conv-pick{display:flex;flex-direction:column;gap:2px;padding:0;font:inherit;text-align:left;color:inherit;background:none;border:0;cursor:pointer}
+.ai-conv-title{font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.ai-conv-info{font-size:11.5px;color:var(--md-on-surface-variant)}
+.ai-conv-actions{display:flex;gap:2px;margin-left:-8px}
+/* 设置 */
+.ai-set{display:flex;flex-direction:column;gap:12px;padding-top:4px;font-size:13px}
+.ai-set input[type="text"],.ai-set input[type="password"]{width:100%}
+.ai-examples{margin-top:2px}
+.ai-keylink{font-size:12px}
+.ai-facts{color:var(--md-on-surface)}
+.ai-listrow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ai-listrow .note{flex:1;min-width:0}
+/* 窗口挪过、改过大小以后：照记下的位置浮着（dock.ts 的 applyPlace） */
+.ai-dock.floating{position:fixed;z-index:7;margin:0;grid-column:auto;grid-row:auto}
+.ai-dock.dragging{-webkit-user-select:none;user-select:none}
+.ai-grip{position:absolute;z-index:2;touch-action:none}
+.ai-grip-n,.ai-grip-s{left:16px;right:16px;height:6px;cursor:ns-resize}
+.ai-grip-n{top:0}
+.ai-grip-s{bottom:0}
+.ai-grip-e,.ai-grip-w{top:16px;bottom:16px;width:6px;cursor:ew-resize}
+.ai-grip-e{right:0}
+.ai-grip-w{left:0}
+.ai-grip-ne,.ai-grip-nw,.ai-grip-sw{width:16px;height:16px}
+.ai-grip-ne{top:0;right:0;cursor:nesw-resize}
+.ai-grip-nw{top:0;left:0;cursor:nwse-resize}
+.ai-grip-sw{bottom:0;left:0;cursor:nesw-resize}
+/* 右下角的双斜杠：告诉人这里能拖着改大小 */
+.ai-grip-se{width:20px;height:20px;right:5px;bottom:5px;display:grid;place-items:center;color:var(--md-on-surface-variant);opacity:.85;cursor:nwse-resize}
+.ai-grip-se svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
+/* 在 3D 视图上画圈的那一层（marks.ts） */
+.ai-mark-layer{position:absolute;top:0;right:0;bottom:0;left:0;z-index:30;touch-action:none}
+.ai-mark-layer canvas{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;cursor:crosshair}
+.ai-mark-bar{position:absolute;left:50%;top:12px;transform:translateX(-50%);width:min(560px,calc(100% - 24px));display:flex;flex-direction:column;gap:10px;padding:14px 16px;border-radius:var(--md-lg-inc);background:var(--md-surface-container-high);box-shadow:var(--md-elev-3);font-size:13px;color:var(--md-on-surface)}
+.ai-mark-tip{color:var(--md-on-surface-variant);font-size:12.5px}
+.ai-mark-row{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+
+@media (hover:hover){
+  .figure-pick:hover,.prop-tile:hover,.ai-title:hover{background-image:linear-gradient(rgba(var(--st),.08),rgba(var(--st),.08))}
+  .ai-grip-se:hover{opacity:1;color:var(--md-primary-ink)}
+}
+.figure-pick:active,.prop-tile:active{background-image:linear-gradient(rgba(var(--st),.12),rgba(var(--st),.12))}

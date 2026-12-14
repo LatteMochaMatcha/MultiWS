@@ -15,7 +15,8 @@
  * 纯函数，不依赖浏览器。
  */
 import { castRay, compileField } from '../sdf/field';
-import { getGrid, spreadAt } from '../sdf/grids';
+import { getGrid } from '../sdf/grids';
+import { forkEase } from '../sdf/fork';
 import type { TorsoSide } from '../model/spec';
 import { type BoneHint, type Figure, type Fork, type Graft, type GridShape, type Part, type Prim, type Ring, type Tile, type WidenBand, nthName, shapeMatrix } from './figure';
 import { HEAD_HALF_WIDTH } from './head';
@@ -290,9 +291,8 @@ export function splitTorsos(figure: Figure, count: number, sources: Partial<Reco
       below.push({ ...p, clipAbove: pelvisTop, clipRound: 0, tile: { ...p.tile, seats, ...seatLevels(p.tile, seats) } });
       above.push({ ...p, clipBelow: copyBottom, clipRound: 0, tile: undefined });
     } else if (p.kind === 'grid') {
-      // 两个上半身：胯的上半截跟着上半身往两边挪开的那么多加宽（见 SPLIT_HALF）。胯宽（spreadX）是在加宽以后再乘的：先除掉
-      const f = p.spreadX ? spreadAt(p.spreadX, forkFrom) : 1;
-      const band: WidenBand = [outward / f, forkFrom - SPLIT_HALF, forkFrom + SPLIT_HALF, SPLIT_CORE];
+      // 两个上半身：胯顶和腰共用同一段位移，采样时按实际高度换算胯宽。
+      const band: WidenBand = [outward, forkFrom - SPLIT_HALF, forkFrom + SPLIT_HALF, SPLIT_CORE, three ? 'fork' : 'pair'];
       below.push({ ...p, clipAbove: pelvisTop, clipRound: 0, ...(one || (three && !upright) ? {} : { widenX: [...(p.widenX ?? []), band] }) });
       above.push({ ...p, clipBelow: copyBottom, clipRound: 0 });
     } else {
@@ -843,9 +843,7 @@ export function refork(given: Figure): Figure {
     const prims = p.prims.map((q): Prim => {
       if (q.kind === 'grid' && q.tile?.seats) return { ...q, tile: { ...q.tile, seats, ...seatLevels(q.tile, seats) } };
       if (q.kind !== 'grid' || !q.widenX || one.shiftFrom === undefined) return q;
-      const mid = (one.shiftFrom + one.shiftTo!) / 2;
-      const f = q.spreadX ? spreadAt(q.spreadX, mid) : 1;
-      const widenX = q.widenX.map((band): WidenBand => (band[1] === one.shiftFrom && band[2] === one.shiftTo ? [amount / f, band[1], band[2], band[3]] : band));
+      const widenX = q.widenX.map((band): WidenBand => (band[4] ? [amount, band[1], band[2], band[3], band[4]] : band));
       return { ...q, widenX };
     });
     return { ...p, prims };
@@ -901,8 +899,6 @@ function seatSlot(i: number, count: number): number {
 const SEAT_PAIR = 1.8;
 const SEAT_SPREAD = 2.3;
 const SEAT_LEAN = 12 * (Math.PI / 180);
-/** 和 sdf/fork.ts 里往两边挪的那一段同一条曲线 */
-const easeIn = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * u * (u * (6 * u - 15) + 10));
 
 /**
  * 体块：躯干分成胸腔和胯两块以后（见 splitTorsos 的 one），胸腔可以复制（clone.ts）。胯上有两个以上不挂在别的部件上的胸腔时，
@@ -995,12 +991,12 @@ export function seatRibcages(figure: Figure): Figure {
       const prims = p.prims.map((q): Prim => {
         // 白模人台的胯是一摞椭圆截面：同一段里每一圈照同一条曲线加宽，切口那里正好和挪了一半的最外面那个胸腔对上
         if (q.kind === 'loft') {
-          const wider = (r: Ring): Ring => ({ ...r, w: r.w + most * easeIn((r.y - (forkFrom - SPLIT_HALF)) / (2 * SPLIT_HALF)) });
+          const wider = (r: Ring): Ring => ({ ...r, w: r.w + most * forkEase((r.y - (forkFrom - SPLIT_HALF)) / (2 * SPLIT_HALF)) });
           return { ...q, rings: q.rings.map(wider) };
         }
         if (q.kind !== 'grid' || q.tile) return q;
-        const f = q.spreadX ? spreadAt(q.spreadX, forkFrom) : 1;
-        return { ...q, widenX: [...(q.widenX ?? []), [most / f, forkFrom - SPLIT_HALF, forkFrom + SPLIT_HALF, SPLIT_CORE] as WidenBand] };
+        const band: WidenBand = [most, forkFrom - SPLIT_HALF, forkFrom + SPLIT_HALF, SPLIT_CORE, ribs.length === 2 ? 'pair' : 'fork'];
+        return { ...q, widenX: [...(q.widenX ?? []), band] };
       });
       return { ...p, prims };
     }

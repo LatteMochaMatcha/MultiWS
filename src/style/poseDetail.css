@@ -1,0 +1,21 @@
+#poseDetail, #jointDetail { min-width:0; grid-column:1/-1; display:flex; flex-direction:column; gap:6px }
+#jointDetail[hidden] { display:none }
+.detail-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; font-size:13px }
+.detail-row .btn { flex:1; padding:6px 9px; min-height:34px }
+.detail-row input[type=number] { width:68px; min-width:0; text-align:center; font:inherit; font-variant-numeric:tabular-nums; color:var(--md-on-surface); border:1px solid var(--md-outline-variant); background:var(--md-surface); border-radius:10px; padding:7px 3px }
+.detail-row .btn[aria-pressed=true], .bone-tree .btn[aria-pressed=true] { color:var(--md-on-primary); background:var(--md-primary) }
+.detail-axes { display:grid; gap:4px; font-size:13px }
+.detail-axes .detail-row { display:grid; grid-template-columns:2.2em 1fr minmax(52px,1.4fr) 1fr 1fr; gap:4px }
+.detail-axes .detail-row input { width:100% }
+.detail-axes .detail-row .btn { min-width:0; padding:5px 0 }
+#poseDetail summary, #jointDetail summary { cursor:pointer; font-size:13px; padding:6px 2px }
+.bone-tree { max-height:32vh; overflow:auto; overscroll-behavior:contain }
+.bone-tree details { padding-left:10px; border-left:1px solid var(--md-outline-variant) }
+.bone-tree .btn { font-size:12px; min-height:30px; padding:4px 10px }
+.bone-tree details > .btn { display:block; margin:2px 0 2px 16px }
+.app[data-card="joint"] #jointDetail { grid-row:8 }
+.app[data-card="joint"] #poseJoint:has(#jointDetail:not([hidden])) { grid-template-columns:minmax(0,1fr) auto }
+.app[data-card="joint"] #poseJoint:has(#jointDetail:not([hidden])) .actions { display:flex; grid-column:1/-1; grid-row:9; flex-wrap:wrap; gap:4px }
+.app[data-card="joint"] #poseJoint:has(#jointDetail:not([hidden])) .actions .btn { flex:1; padding:4px }
+.app[data-card="joint"] #poseJoint:has(#jointDetail:not([hidden])) > .field:first-child { grid-column:1/-1 }
+.app[data-card="joint"] #jointDetail .detail-row { flex-shrink:0 }

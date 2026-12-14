@@ -229,7 +229,8 @@ describe('摆姿势用的网格', () => {
   it('肩部聚拢的三对手臂：还是一整块；手臂回到了静止的位置；几条手臂只在肩头连着；哪一条举过头顶肩头都不瘪', () => {
     const spec = make({ armPairs: 3 }, { armLayout: 'fan' });
     const parts = buildFigure(spec).parts;
-    const old = plain(spec, VOXEL.preview);
+    // 这里要复现旧算法拉长 500 条边的情况，开了智能留缝就已经减少了这种粘连。
+    const old = plain({ ...spec, smartFusion: false }, VOXEL.preview);
     const { mesh, skin } = fuseSkinned(parts, { voxel: VOXEL.preview, blend: spec.blend });
     const skeleton = old.skeleton;
     expect(mesh.info.components).toBe(1);

@@ -23,6 +23,8 @@ const WORD: Record<string, string> = {
   Head: cap(t('头')),
   Neck: cap(t('脖子')),
   Arm: t('手臂'),
+  Hand: t('手'),
+  Calf: t('小腿'),
   Chest: t('胸'),
   Wing: t('翅膀'),
   Leg: t('腿'),

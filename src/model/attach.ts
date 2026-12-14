@@ -5,7 +5,6 @@
  */
 import { type Figure, type Part, type PartType, type WorldXf, worldTransforms } from '../geometry/figure';
 import { beforeAttach, buildFigure } from '../geometry/layout';
-import { isRibcage } from '../geometry/pelvis';
 import { SOCKET_FOR, type Socket, nearestSocket, socketMap } from '../geometry/sockets';
 import { type Mat3, type Quat, type V3, Q_ID, add, eulerOf, mat3Apply, mul, quatConj, quatMul, rotate, scaleAlong, sub } from '../geometry/vec';
 import { type Attached, type BodySpec, type PartOverride, cleanOverride } from './spec';
@@ -28,17 +27,19 @@ function neckOf(parts: readonly Part[], head: Part): string | null {
 /** name 是不是 ancestor 自己、或者长在它上面 */
 function under(parts: readonly Part[], name: string, ancestor: string): boolean {
   const parentOf = new Map(parts.map((p) => [p.name, p.parent]));
-  for (let at: string | undefined = name, guard = 0; at !== undefined && guard < 32; at = parentOf.get(at), guard++) if (at === ancestor) return true;
+  for (let at: string | undefined = name, guard = 0; at !== undefined && guard < parts.length; at = parentOf.get(at), guard++) if (at === ancestor) return true;
   return false;
 }
 
 /** 这个部件是不是能接到别的部件上的那几类；躯干里只有复制出来的胸腔（UpperBody_101 …）能接 */
-export const isAttachable = (part: Part): boolean => ATTACHABLE.has(part.type) || (isRibcage(part) && /^UpperBody_\d+$/.test(part.name));
+export const isAttachable = (part: Part): boolean => ATTACHABLE.has(part.type) || (part.type === 'torso' && /^UpperBody_\d{3,}$/.test(part.name));
 
 /** name 这个部件能不能接到 to 上：两个都在、不是同一个、to 不长在 name 上（不然绕成圈）、name 是能接的那几类 */
 export function canAttach(parts: readonly Part[], name: string, to: string): boolean {
   const part = parts.find((p) => p.name === name);
-  return part !== undefined && isAttachable(part) && parts.some((p) => p.name === to) && !under(parts, to, name);
+  if (!part || !isAttachable(part) || !parts.some((p) => p.name === to) || under(parts, to, name)) return false;
+  const neck = neckOf(parts, part);
+  return !neck || !under(parts, to, neck);
 }
 
 /**
@@ -91,6 +92,8 @@ export function attachParts(
   names: readonly string[],
   to: string,
   snap?: { at: V3; reach?: number },
+  /** 自由生长和分支复制指定根的世界变换，头下的脖子跟着一起转。 */
+  placement?: WorldXf,
 ): { spec: BodySpec; attached: string[]; refused: string[]; snapped: string[] } {
   const figure = buildFigure(spec);
   const xfs = worldTransforms(figure);
@@ -111,6 +114,8 @@ export function attachParts(
       continue;
     }
     const neck = neckOf(figure.parts, part);
+    const root = xfs.get(name)!;
+    const turn = placement ? quatMul(placement.quat, quatConj(root.quat)) : Q_ID;
     // 这一组（头带着脖子）根上的那个部件吸到接口上，别的跟着挪一样多
     const hit = snap ? nearestSocket(sockets, snap.at, snap.reach ?? SNAP_REACH * figure.scale, SOCKET_FOR[part.type]) : undefined;
     const shift: V3 = hit ? sub(hit.world, xfs.get(neck ?? name)!.pos) : [0, 0, 0];
@@ -118,7 +123,12 @@ export function attachParts(
     for (const one of neck === null ? [name] : [neck, name]) {
       const own = byName.get(one)!;
       const now = xfs.get(one)!;
-      const at = localOf(hostXf, hit ? { ...now, pos: add(now.pos, shift) } : now);
+      const placed = placement ? {
+        pos: add(placement.pos, mul(rotate(turn, sub(now.pos, root.pos)), placement.scale / root.scale)),
+        quat: quatMul(turn, now.quat),
+        scale: now.scale * placement.scale / root.scale,
+      } : hit ? { ...now, pos: add(now.pos, shift) } : now;
+      const at = localOf(hostXf, placed);
       const unwarp = unwarpOf(host);
       const pos = unwarp ? mat3Apply(unwarp, at.pos) : at.pos;
       const offset: V3 | undefined = hit ? sub(pos, hit.pos) : undefined;
@@ -129,10 +139,11 @@ export function attachParts(
         pos,
         quat: at.quat,
         scale: at.scale * baked,
+        ...(((placement && own.type === 'torso') || attach[one]?.whole) && { whole: true }),
         ...(hit && offset ? { socket: hit.id, ...(Math.hypot(offset[0], offset[1], offset[2]) > 1e-6 ? { offset } : {}) } : {}),
       };
       // 位置、角度、等比的大小都在上面了；各方向不一样的那部分拉伸还记在微调里
-      const left = own.surface ? null : cleanOverride({ scale: own.resize ? [own.resize[0], own.resize[1], own.resize[2]] : undefined });
+      const left = own.surface ? null : cleanOverride({ join: overrides[one]?.join, scale: own.resize ? [own.resize[0], own.resize[1], own.resize[2]] : undefined });
       if (left) overrides[one] = left;
       else delete overrides[one];
     }

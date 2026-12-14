@@ -6,10 +6,11 @@
  */
 import type { BackStretch, ChestShape, Fork, GridShape, SpreadX, Thicken, Tile, Twin, WidenBand } from '../geometry/figure';
 import { type V3, sub } from '../geometry/vec';
+import { type GridAnatomy, gridRelief } from '../geometry/anatomy';
 import { type ChestFrame, chestFrame, chestRegion, chestSkin, chestVersion } from '../anime/chest';
 import { t } from '../i18n';
 import type { Dist } from './field';
-import { forkWarp } from './fork';
+import { forkEase, forkWarp } from './fork';
 import { type Stretch, unstretch } from './stretch';
 
 export interface Grid {
@@ -55,6 +56,7 @@ export interface Skin {
 }
 
 export interface GridUse {
+  anatomy?: GridAnatomy;
   /** 左右镜像（右手、右腿用左边那一份翻过来） */
   mirror?: boolean;
   /**
@@ -85,7 +87,7 @@ export interface GridUse {
   /**
    * 往两边加宽、收窄（肩宽、腰宽、胯宽，多个头时把肩膀加宽）：每一段从高度 from 起逐渐变，到 to 变足，每边宽出 amount
    * （负的是收窄；to 比 from 低就是往下变）。离中线 core 以内的一段是被拉开（压窄）的，再往外的整个挪。
-   * 几段叠在同一个高度上时，各段的挪动加在一起。高度按加长（stretchY）之前的算。
+   * 几段叠在同一个高度上时，各段的挪动加在一起。体型照加长前的高度算，胯顶跟着上半身照加长后的高度算。
    */
   widenX?: WidenBand[];
   /**
@@ -450,9 +452,11 @@ export function gridDist(grid: Grid, use: GridUse = {}): { fn: Dist; min: V3; ma
   const halfSin = Math.sin(bendAngle / 2);
   const fullCos = Math.cos(bendAngle);
   const fullSin = Math.sin(bendAngle);
-  const bands = use.widenX ?? [];
+  const allBands = use.widenX ?? [];
+  const pair = allBands.find((b) => b[4] === 'pair');
+  const bands = pair ? allBands.filter((b) => b !== pair) : allBands;
   /** 加宽的几段加起来每边最多宽出多少（收窄的不算） */
-  const wide = bands.reduce((sum, [amount]) => sum + Math.max(amount, 0), 0);
+  const wide = allBands.reduce((sum, [amount]) => sum + Math.max(amount, 0), 0);
   const thick = use.thicken;
   const spread = use.spreadX;
   const taper = use.taperX;
@@ -525,9 +529,11 @@ export function gridDist(grid: Grid, use: GridUse = {}): { fn: Dist; min: V3; ma
       lx -= leanOut * (t >= 1 ? 1 : t);
       if (t < 1) squeeze = leanLip;
     }
+    let hipScale = 1;
     if (spread) {
       unspread(spread, lx, ly);
       lx = unspread2[0];
+      hipScale = unspread2[2];
       if (unspread2[1] > squeeze) squeeze = unspread2[1];
     }
     /** 这里横着压窄成了几倍（taperX） */
@@ -582,9 +588,11 @@ export function gridDist(grid: Grid, use: GridUse = {}): { fn: Dist; min: V3; ma
       let total = 0;
       let core = 0;
       for (let b = 0; b < bands.length; b++) {
-        const [amount, from, to, c] = bands[b];
-        const up = (y - from) / (to - from);
-        const a = up <= 0 ? 0 : up >= 1 ? amount : amount * up * up * (3 - 2 * up);
+        const [amount, from, to, c, space] = bands[b];
+        // 胯顶要和两边的腰在同一高度挪同样远。抵消这一层的胯宽，别让加长的小腹把过渡推到切口以上。
+        const up = ((space ? ly : y) - from) / (to - from);
+        const a = space ? amount * forkEase(up) / (hipScale * narrow)
+          : up <= 0 ? 0 : up >= 1 ? amount : amount * up * up * (3 - 2 * up);
         aNow[b] = a;
         if (a) {
           total += a;
@@ -692,6 +700,10 @@ export function gridDist(grid: Grid, use: GridUse = {}): { fn: Dist; min: V3; ma
     }
     d = d * unit - shell;
     if (out > 0) d += Math.sqrt(out) * cell;
+    if (use.anatomy && !inner && Math.abs(d) < 0.03) {
+      // 格子在远处只存一个截断值，起伏在截断前渐隐。
+      d -= gridRelief(use.anatomy, lx, y, lz) * Math.min(1, (0.03 - Math.abs(d)) / 0.014);
+    }
     if (inner) d = inner.finish(d);
     if (squeeze !== 1) d /= squeeze;
     if (cutTo !== undefined && along - cutTo > d) d = along - cutTo;
@@ -705,7 +717,14 @@ export function gridDist(grid: Grid, use: GridUse = {}): { fn: Dist; min: V3; ma
   const twin = use.twin;
   const tile = use.tile;
   const laid: Dist | undefined = tile ? tiled(one, tile) : undefined;
-  const shaped: Dist = twin
+  // 两份腰在正中重叠。背面有腰窝，某处可能是另一侧更突出，和上半身一样取两份的并集。
+  const shaped: Dist = pair
+    ? (x, y, z) => {
+        if (y <= pair[1]) return one(x, y, z);
+        const dx = pair[0] * forkEase((y - pair[1]) / (pair[2] - pair[1]));
+        return Math.min(one(x - dx, y, z), one(x + dx, y, z));
+      }
+    : twin
     ? twinned(one, twin)
     : laid
       ? below === undefined && above === undefined
@@ -728,6 +747,11 @@ export function gridDist(grid: Grid, use: GridUse = {}): { fn: Dist; min: V3; ma
 
   /** 一个盒子（这块格子自己的坐标）加宽、加长、加厚、弯过以后占多大，镜像过来 */
   const placed = (lo: V3, hi: V3): { min: V3; max: V3 } => {
+    if (use.anatomy) {
+      const pad = 0.014 * use.anatomy.strength;
+      lo = [lo[0] - pad, lo[1] - pad, lo[2] - pad];
+      hi = [hi[0] + pad, hi[1] + pad, hi[2] + pad];
+    }
     const most = thick ? Math.max(thick.k, thick.end ?? 1) : 1;
     if (thick && most > 1) {
       // 变粗了：离轴最远的那个角离轴多远，就往外多留它乘 (k - 1)

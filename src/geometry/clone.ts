@@ -12,6 +12,7 @@ import { castRay, compileField } from '../sdf/field';
 import { type BoneHint, type ChestShape, type Figure, type Graft, type Part, type Prim, nthName, shapeMatrix, worldTransforms } from './figure';
 import { BONE_FIRST, BONE_LAST, BONE_STEP, ordinal } from './cloneNames';
 import { hostBoneAt } from './hostBone';
+import { limbTip } from './limbTip';
 import { isPelvis, isRibcage, isSplit, pelvisOf } from './pelvis';
 import { forkWarp } from '../sdf/fork';
 import { type V3, Q_ID, add, mat3Apply, mul, quatBasis, quatConj, quatMul, rotate, sub } from './vec';
@@ -137,6 +138,9 @@ export function loose(part: Part, piece = false): Part {
   }
   // 白模人台的胸本来就是一个圆包，没有「原胸型」这回事；点明了 piece 的也是一只挨一只坐在身体上的，穿模检查一样不算
   if (piece && part.type === 'chest') return { ...part, rootFree: PIECE_FREE };
+  // 整只复制后再「接到」另一个胸腔时会第二次进这里。保留和同排部件相同的融合组，
+  // 否则只有缝过的几只会再做一遍圆角，邻近几排的表面就会被顶出斜棱。
+  if (part.type === 'chest' && part.prims.some((q) => q.kind === 'chest' && q.piece)) return part;
   const free: Part = fuseAs === 'torso' && part.type !== 'torso' ? rest : part;
   if (free.surface) return { ...free, surface: false, prims: free.prims.map((q) => (q.kind === 'chest' ? mound(q) : q)) };
   if (free.type === 'arm' && free.posed) {
@@ -149,14 +153,17 @@ export function loose(part: Part, piece = false): Part {
 }
 
 /** 把一块复制进去；照着的那个部件现在不在、或者名字排不开，就原样返回 */
-function cloneBlock(figure: Figure, block: AddedBlock): Figure {
-  const source = figure.parts.find((p) => p.name === block.from);
+function cloneBlock(figure: Figure, block: AddedBlock, template?: (tip: boolean) => Figure): Figure {
+  const original = figure.parts.find((p) => p.name === block.from);
+  const tip = !original && block.seed && /^(Hand|Calf)_01_[LR]$/.test(block.from);
+  const base = !original && block.seed && template ? template(!!tip) : figure;
+  const source = original ?? (tip ? limbTip(base, block.from) : base.parts.find((p) => p.name === block.from));
   if (!source) return figure;
   // 躯干只有分成两块以后的胸腔、胯能复制
   const torso = source.type === 'torso';
   if (torso && !isTorsoBlock(figure.parts, source)) return figure;
   const rootName = cloneRootName(block.from, block.id);
-  const sources = blockParts(figure.parts, source);
+  const sources = tip ? [source] : blockParts(base.parts, source);
 
   /* ---- 部件名 ---- */
   const partTaken = new Set(figure.parts.map((p) => p.name));
@@ -214,6 +221,8 @@ function cloneBlock(figure: Figure, block: AddedBlock): Figure {
     const shaped = torso ? (p === source && isPelvis(p) ? domed(p) : p) : top ? loose(p, block.piece) : p;
     const out: Part = { ...shaped, name: partName.get(p.name)! };
     if (p.parent !== undefined) out.parent = partName.get(p.parent) ?? p.parent;
+    // 标准部件的原父节点在这副身体上可能不存在，先挂在躯干上，再由 withAttach 接到点中的位置。
+    if (!original && top) out.parent = figure.parts.find((part) => part.type === 'torso')?.name;
     // 挪开：领头的那些一起挪，长在它们上面的跟着走
     if (block.shift && top) out.pos = add(p.pos, block.shift);
     // 骨架只能有一根根骨骼：复制出来的 Hips 接在原来那根 Hips 上
@@ -308,9 +317,9 @@ export function withMoundBone(part: Part, host: string | undefined, taken: Set<s
  * 把手工加的体块复制进摆好的 Figure（在套手动微调之前）。照 added 的先后一块一块来：后面的可以照前面复制出来的再复制。
  * 一块也没有时原样返回传进来的那个 Figure
  */
-export function withBlocks(figure: Figure, added: readonly AddedBlock[] | undefined, overrides: Readonly<Record<string, PartOverride>> = {}): Figure {
+export function withBlocks(figure: Figure, added: readonly AddedBlock[] | undefined, overrides: Readonly<Record<string, PartOverride>> = {}, template?: (tip: boolean) => Figure): Figure {
   if (!added?.length) return figure;
-  const made = added.reduce(cloneBlock, figure);
+  const made = added.reduce((body, block) => cloneBlock(body, block, template), figure);
   if (made === figure) return figure;
   // 跟着胸腔一起复制出来的、还贴在躯干表面上的胸：手动微调照摆位时的办法换算进它的形状里（原来那些是 animeLayout.ts 摆位时换算的）
   const was = new Set(figure.parts.map((p) => p.name));

@@ -93,17 +93,20 @@ describe('楚云萱用体块拼', () => {
     }
   });
 
-  it('胸前后两面各 15 只：从上到下 6、5、4 只，都是整只的原胸型；照他手调好的那一面摆，前面和背面一样', () => {
+  it('胸前后两面各 15 只：从上到下 6、5、4 只，都是整只的原胸型；每排左右对称，前面和背面一样', () => {
     const chests = of(figure, 'chest');
     expect(chests).toHaveLength(30);
     for (const p of chests) {
       // 整只搬过去的原胸型：不贴在哪个胸腔的表面上，只取胸根以内的那一块
       expect(p.surface, p.name).toBeFalsy();
+      // 两侧四只重新缝过的也要和正中几只同组，否则融合时会在表面额外鼓起一圈。
+      expect(p.fuseAs, p.name).toBe('torso');
       expect(p.prims.map((q) => q.kind), p.name).toEqual(['chest']);
       expect(p.prims.every((q) => q.kind === 'chest' && q.piece === true && q.middle === true), p.name).toBe(true);
       // 挂在一个带头的胸腔上，跟着它动
       expect(isRib(figure.parts.find((q) => q.name === p.parent)!), p.name).toBe(true);
     }
+    expect(CHEST_ROWS).toEqual([6, 5, 4]);
     const faces = [1, -1].map((side) => chests.filter((p) => Math.sign(at.get(p.name)!.pos[2]) === side).sort((a, b) => at.get(b.name)!.pos[1] - at.get(a.name)!.pos[1]));
     for (const face of faces) {
       expect(face).toHaveLength(15);
@@ -112,6 +115,12 @@ describe('楚云萱用体块拼', () => {
       const rows = CHEST_ROWS.map((count) => face.slice(from, (from += count)));
       const yOf = (p: { name: string }) => at.get(p.name)!.pos[1];
       rows.forEach((row, r) => {
+        const points = row.map((p) => at.get(p.name)!.pos).sort((a, b) => a[0] - b[0]);
+        for (let i = 0; i < points.length; i++) {
+          const [x, y, z] = points[i];
+          const other = points[points.length - 1 - i];
+          expect(Math.hypot(x + other[0], y - other[1], z - other[2]), `第 ${r + 1} 排左右错位`).toBeLessThan(0.002);
+        }
         expect(Math.max(...row.map(yOf)) - Math.min(...row.map(yOf)), `第 ${r + 1} 排`).toBeLessThan(0.08);
         if (r > 0) expect(Math.min(...rows[r - 1].map(yOf)) - Math.max(...row.map(yOf)), `第 ${r + 1} 排`).toBeGreaterThan(0.03);
       });

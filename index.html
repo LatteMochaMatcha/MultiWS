@@ -32,6 +32,21 @@
       <div class="stage-msg" id="stageMsg" hidden></div>
       <!-- 场景里好几个角色时：点名字切过去改它，「+」打开「场景」那一栏 -->
       <nav class="scene-bar" id="sceneBar" aria-label="场景里的角色" hidden></nav>
+      <div class="whole-move" id="wholeMove" hidden>
+        <button type="button" class="btn" id="btnWholeMove" aria-pressed="false" aria-controls="wholeMoveTools">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></svg>
+          <span id="wholeMoveLabel"></span>
+        </button>
+        <div id="wholeMoveTools" hidden>
+          <div id="wholeMoveMode" class="seg" role="radiogroup"></div>
+          <div id="wholeMoveAxes" class="seg" role="radiogroup"></div>
+          <span id="wholeMoveHint"></span>
+          <details id="wholePrecision">
+            <summary id="wholePrecisionTitle"></summary>
+            <div id="wholeNumbers"></div>
+          </details>
+        </div>
+      </div>
       <!-- 手机竖屏才出现：右边一竖排「视角」「导出」 -->
       <div class="side phone-only">
         <button type="button" class="round" id="btnViewMenu" data-pop-for="views" aria-expanded="false" aria-label="视角" title="正面、侧面、背面、斜侧，显示骨骼"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/><circle cx="12" cy="12" r="3.5"/></svg></button>
@@ -68,6 +83,10 @@
       <div class="panel-resizer desk-only" id="panelResizer" role="separator" aria-orientation="vertical" tabindex="0" title="拖动调整面板宽度，双击还原" aria-label="拖动调整面板宽度，双击还原"></div>
       <!-- 手机竖屏：抽屉上沿的把手（拖动、点一下换高低），右边是「说明」开关 -->
       <div class="grip phone-only" id="grip">
+        <button type="button" id="btnTabs" data-pop-for="tabs" aria-controls="jump" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>
+          全部栏目
+        </button>
         <button type="button" class="notes-toggle" id="btnNotes" aria-pressed="false" title="显示各栏的长说明">说明</button>
       </div>
       <!-- 栏目名：电脑上是面板左边一竖排图标，手机竖屏上是抽屉上沿一排字（摆姿势时是底下一条图标） -->
@@ -83,13 +102,24 @@
             <h1>OC 白模工坊 <small>v2</small></h1>
             <div class="title-tools">
               <select class="lang" id="lang" aria-label="Language" translate="no"></select>
-              <button type="button" class="btn ghost" id="btnTheme"></button>
             </div>
           </div>
           <div class="sub">
             <p>写下身体设定，生成能导进 Blender 的白模。</p>
-            <button type="button" class="btn ghost" id="btnTour" title="再看一遍新手引导">新手引导</button>
-            <button type="button" class="btn ghost" id="btnChangelog" title="每一版改了什么">更新日志</button>
+            <button type="button" class="btn" id="btnTour" title="再看一遍新手引导">新手引导</button>
+            <button type="button" class="btn" id="btnChangelog" title="每一版改了什么">更新日志</button>
+          </div>
+          <!-- 外观：深浅和配色，这台设备自己记着（src/view/scheme.ts） -->
+          <div class="menu-config">
+            <span class="menu-label">主题</span>
+            <div class="seg" id="segTheme" role="radiogroup" aria-label="主题"></div>
+            <div class="swatches" id="schemeSwatches" role="group" aria-label="配色"></div>
+            <div class="scheme-custom">
+              <input type="color" id="schemeColor" aria-label="选择主题色">
+              <input type="text" id="schemeHex" aria-label="主题色号" placeholder="#6750A4" spellcheck="false" autocomplete="off" autocapitalize="characters">
+              <button type="button" class="btn" id="btnSchemeCustom" aria-pressed="false">自定义</button>
+            </div>
+            <p class="note" id="schemeHint" aria-live="polite">输入六位色号立即生效。主按钮用原色，文字和背景自动搭配。</p>
           </div>
           <!-- 配置：另存成文件、从文件载入（设定本来就自动存在浏览器里） -->
           <div class="menu-config">
@@ -98,12 +128,13 @@
               <button type="button" class="btn" id="btnJson">保存配置</button>
               <label class="btn file" for="fileJson">载入配置…<input type="file" id="fileJson" accept=".json,application/json" hidden></label>
             </div>
+            <div id="phoneReset" class="phone-only"></div>
             <p class="note">所有设定自动存在这个浏览器里，下次打开还在。「保存配置」另存成一个文件，换电脑或留底时用。</p>
           </div>
           <!-- AI 助手：默认关，打开后面板里多一栏（src/ai/，用户自己的钥匙） -->
           <div class="menu-config">
             <span class="menu-label">AI 助手</span>
-            <label class="check" title="这台设备自己记着，不进配置"><input type="checkbox" id="aiOn"> 打开 AI 助手</label>
+            <label class="check switch" title="这台设备自己记着，不进配置"><input type="checkbox" id="aiOn"> 打开 AI 助手</label>
             <p class="note">打开以后顶上多一个「AI 助手」按钮，用大白话改造型。要填你自己在 DeepSeek、Kimi、Claude 等服务商申请的钥匙，费用由你的账户付。</p>
           </div>
           <p class="repo">源码和下载：<a href="https://github.com/LatteMochaMatcha/MultiWS" target="_blank" rel="noopener" translate="no">github.com/LatteMochaMatcha/MultiWS</a></p>
@@ -270,7 +301,7 @@
                 </div>
               </div>
             </div>
-            <label class="check" title="这台设备自己记着，不进配置、不进撤销"><input type="checkbox" id="adultOn"> 显示成人部件</label>
+            <label class="check switch" title="这台设备自己记着，不进配置、不进撤销"><input type="checkbox" id="adultOn"> 显示成人部件</label>
           </div>
         </section>
 
@@ -351,7 +382,7 @@
             <!-- 滑块由 main.ts 照 data-shape-main 插进各小组；只管一个部件的那几个在「部件」的卡片里还有一份 -->
             <div class="shape-groups" id="shapes">
               <h3 class="sub">整体</h3>
-              <div class="sliders" data-shape-main="height headRatio build"></div>
+              <div class="sliders" data-shape-main="height headRatio build anatomy"></div>
               <h3 class="sub">躯干</h3>
               <div class="sliders" data-shape-main="shoulders bust waist hips"></div>
               <h3 class="sub">四肢</h3>
@@ -391,6 +422,25 @@
         <section data-key="tweak" data-mode="shape">
           <h2><button type="button" class="fold">手动微调</button></h2>
           <div class="body">
+            <div id="growthTools" hidden>
+              <div class="growBar">
+                <label for="growKind">自由生长</label>
+                <select id="growKind"></select>
+                <button class="btn" type="button" id="btnGrow"></button>
+              </div>
+              <label class="check switch"><input type="checkbox" id="growPair"> 左右同时生长</label>
+              <p class="note" id="growNote" role="status" hidden></p>
+              <details id="branchTools">
+                <summary>部件结构树</summary>
+                <p class="note">拖到另一个部件上就能换父部件，位置不变。也可以先点「接到…」，再选目标。</p>
+                <div id="partTree"></div>
+                <div class="chips">
+                  <button type="button" class="btn" id="btnBranchSelect">全选分支</button>
+                  <button type="button" class="btn" id="btnBranchCopy">复制分支</button>
+                  <button type="button" class="btn" id="btnBranchMirror">镜像分支</button>
+                </div>
+              </details>
+            </div>
             <div class="field">
               <label for="tweakPart">选中的部件</label>
               <select id="tweakPart"></select>
@@ -407,6 +457,11 @@
               <label class="check" id="tweakMirrorRow"><input type="checkbox" id="tweakMirror"> <span id="tweakMirrorText"></span></label>
               <label class="check" id="tweakRigidRow" hidden title="勾上以后，选中的几个部件一起转、一起缩放时像一整块：都绕着操纵杆所在的那个部件，互相之间的位置不变。不勾是各自绕自己的关节"><input type="checkbox" id="tweakRigid"> 像一整块那样转动、缩放</label>
               <label class="check" id="tweakSnapRow" title="勾着的时候：点「接到…」再点目标，点在接口（肩、髋、脖子根、尾巴根、骨骼的关节）附近，部件的根就吸到那个接口上；拖着部件松手时，它的根离别的部件上的接口很近也会自动接上去。接口在挑目标、拖动的时候显示成小圆点。吸在接口上的部件，以后体型变了接口挪了它跟着挪"><input type="checkbox" id="tweakSnap"> 吸到接口上（肩、髋、脖子根、关节）</label>
+              <div id="tweakJoin" hidden>
+                <div class="field"><span>部件融合</span></div>
+                <div class="seg" id="segJoin" role="radiogroup" aria-label="部件融合"></div>
+                <p class="note" id="joinNote"></p>
+              </div>
               <div id="limbTip" hidden>
                 <div class="field" title="只改这一条：末端接手还是脚。「跟着全部」就是照「造型 → 部件」里统一的那一项">
                   <span>这一条的末端</span>
@@ -437,6 +492,56 @@
           <h2><button type="button" class="fold">网格</button></h2>
           <div class="body">
             <div class="seg" id="segMesh" role="radiogroup" aria-label="网格模式"></div>
+            <div id="sculptTools" hidden>
+              <div class="growBar">
+                <label for="brushKind">局部雕刻</label>
+                <select id="brushKind"></select>
+                <button type="button" class="btn" id="btnBrush" aria-pressed="false"></button>
+              </div>
+              <div id="brushSettings" hidden>
+                <div class="slider">
+                  <label for="brushRadius">笔刷半径</label>
+                  <input type="range" id="brushRadius" min="2" max="16" step="0.5" value="6">
+                  <output id="brushRadiusOut" for="brushRadius"></output>
+                </div>
+                <div class="slider">
+                  <label for="brushPower">强度</label>
+                  <input type="range" id="brushPower" min="5" max="100" step="5" value="70">
+                  <output id="brushPowerOut" for="brushPower"></output>
+                </div>
+                <label class="check switch"><input type="checkbox" id="brushMirror"> 对称绘制</label>
+                <p class="note" id="brushHint"></p>
+                <p class="note">在身体上拖动，松手生效。按住 Shift 临时平滑，拖空白处转视角，Esc 退出。</p>
+              </div>
+              <div id="brushHistory" hidden>
+                <span id="brushCount"></span>
+                <button type="button" class="btn" id="brushUndo">移除上一笔</button>
+                <button type="button" class="btn" id="brushClear">清空雕刻</button>
+              </div>
+            </div>
+            <label class="check switch"><input type="checkbox" id="smartFusion"> 智能融合</label>
+            <p class="note" id="smartNote" hidden>关节处接顺，远端轻微相贴时留缝。选中头、手臂、人腿、尾巴或翅膀，可单独调整接法。</p>
+            <div id="headContactRow" hidden>
+              <label class="check switch"><input type="checkbox" id="headContact"> 多头柔性融合</label>
+              <div id="headContactSettings" hidden>
+                <p class="note">保留头部重叠，只调整交界处。至少两颗头选用「自动判断」时生效。</p>
+                <div class="slider">
+                  <label for="s-softness">融合柔和度</label>
+                  <input type="range" id="s-softness" min="0" max="100">
+                  <output id="o-softness" for="s-softness"></output>
+                </div>
+                <div class="slider">
+                  <label for="s-contour">轮廓保留度</label>
+                  <input type="range" id="s-contour" min="0" max="100">
+                  <output id="o-contour" for="s-contour"></output>
+                </div>
+                <div class="slider">
+                  <label for="s-groove">接触凹陷度</label>
+                  <input type="range" id="s-groove" min="0" max="100">
+                  <output id="o-groove" for="s-groove"></output>
+                </div>
+              </div>
+            </div>
             <div class="slider">
               <label for="s-blend">融合圆角</label>
               <input type="range" id="s-blend">
@@ -450,11 +555,13 @@
           <h2><button type="button" class="fold">姿势</button></h2>
           <div class="body">
             <p class="note long" id="poseNote"></p>
+            <div id="poseDetail"></div>
             <div class="tweak" id="poseJoint" hidden>
               <div class="field">
                 <span>选中的关节</span>
                 <strong id="poseJointName"></strong>
               </div>
+              <div id="jointDetail" hidden></div>
               <label class="check" id="posePinRow"><input type="checkbox" id="posePin"> 拖别处的时候，这里留在原地</label>
               <div class="link-row" id="poseLinkRow" hidden>
                 <span id="poseLinkNote"></span>
@@ -481,6 +588,21 @@
               <div class="checks" id="poseGroups"></div>
             </div>
             <div class="field">
+              <label class="check switch"><input type="checkbox" id="poseAvoid"> 自动避碰</label>
+              <p class="note">拖动或旋转时，优先让自由的肢体避开新增的穿插。保留原有重叠。</p>
+              <label class="check switch"><input type="checkbox" id="poseSupport"> 显示重心和支撑范围</label>
+              <p class="note" id="poseBalance" aria-live="polite" hidden></p>
+              <div class="actions">
+                <button type="button" class="btn" id="btnBalance">调整站姿</button>
+                <button type="button" class="btn" id="btnSupportSit" hidden>坐到最近的座面</button>
+                <button type="button" class="btn" id="btnSupportLie" hidden>躺到最近的床面</button>
+              </div>
+            </div>
+            <div class="field">
+              <label class="check switch"><input type="checkbox" id="gpuPose"> 显卡加速拖动</label>
+              <p class="note">单人融合白模可同时预览关节修正。多人、道具或兼容模式下自动使用原算法。</p>
+            </div>
+            <div class="field">
               <span>拖别处的时候留在原地的</span>
               <div class="checks">
                 <label class="check"><input type="checkbox" id="posePinFeet"> 脚</label>
@@ -491,7 +613,7 @@
               <span>锁定（拖不动，套姿势也不改它）</span>
               <div class="checks" id="poseLocks"></div>
             </div>
-            <label class="check" id="poseSnapRow" hidden title="手、脚拖到道具跟前自己吸上去：杆是握住，面是手掌贴上去，棱是手指扣住，脚是脚底贴着面；道具上亮一圈就是吸上了，松手就抓住（踩住）。这台设备自己记着"><input type="checkbox" id="poseSnap"> 吸附：手脚拖到道具跟前自己吸上去，松手就抓住</label>
+            <label class="check switch" id="poseSnapRow" hidden title="手、脚拖到道具跟前自己吸上去：杆是握住，面是手掌贴上去，棱是手指扣住，脚是脚底贴着面；道具上亮一圈就是吸上了，松手就抓住（踩住）。这台设备自己记着"><input type="checkbox" id="poseSnap"> 吸附：手脚拖到道具跟前自己吸上去，松手就抓住</label>
             <div class="field inline" id="poseFollowRow" hidden title="选「一起动」以后，拖哪一对手臂，别的几对就照它摆（左右各算各的）；同一个上半身上的还是原来那样错开、散开着">
               <span>几对手臂</span>
               <div class="seg" id="segPoseFollow" role="radiogroup" aria-label="几对手臂"></div>
@@ -662,7 +784,7 @@
               <button type="button" class="btn" id="btnSceneAll" title="镜头框住场景里所有的角色">看全部</button>
               <button type="button" class="btn" id="btnSceneCurrent" title="镜头只框住现在改的这个">看当前</button>
             </div>
-            <label class="check"><input type="checkbox" id="sceneRings"> 显示脚下的底座圈</label>
+            <label class="check switch"><input type="checkbox" id="sceneRings"> 显示脚下的底座圈</label>
             <div class="clash-row" id="sceneClashRow" hidden>
               <p class="clash-note" id="sceneClash"></p>
               <button type="button" class="btn" id="btnStepAway" title="现在这个角色往外挪，挪到和那个人不穿插为止">挪开到不穿插</button>
@@ -674,7 +796,7 @@
               <div class="presets pair-presets" id="pairPresets"></div>
               <p class="note">现在这个角色站着不动，选的那个人走到旁边，两人一起换姿势，手会伸过去碰到对方。两人各能撤销一步。</p>
             </div>
-            <label class="check" title="这台设备自己记着"><input type="checkbox" id="sceneTouch"> 摆姿势时手脚碰到别人、碰到道具就停在表面</label>
+            <label class="check switch" title="这台设备自己记着"><input type="checkbox" id="sceneTouch"> 摆姿势时手脚碰到别人、碰到道具就停在表面</label>
             <h3 class="sub" id="propsTitle">道具</h3>
             <!-- 杆、箱子、台子这些给姿势当依托的东西：里面的东西由 view/propsPanel.ts 现做 -->
             <p class="clash-note" id="propClash" hidden></p>
@@ -712,7 +834,7 @@
                 <output id="o-lightLift" for="s-lightLift"></output>
               </div>
             </div>
-            <label class="check"><input type="checkbox" id="viewGround"> 显示地面的影子和参照圈</label>
+            <label class="check switch"><input type="checkbox" id="viewGround"> 显示地面的影子和参照圈</label>
             <div class="actions">
               <button type="button" class="btn wide" id="btnViewReset">透视和灯光恢复原样</button>
             </div>
@@ -730,7 +852,7 @@
               <button type="button" class="btn" id="btnRefClear">去掉这张</button>
             </div>
             <div class="tweak" id="refBody" hidden>
-              <label class="check"><input type="checkbox" id="refShow"> 显示这张图</label>
+              <label class="check switch"><input type="checkbox" id="refShow"> 显示这张图</label>
               <div class="sliders">
                 <div class="slider">
                   <label for="s-refHeight">大小</label>
@@ -758,7 +880,7 @@
                 <button type="button" class="btn wide" id="btnRefFit">按现在的身高重新对齐</button>
               </div>
             </div>
-            <label class="check"><input type="checkbox" id="refOnTop"> 盖在模型上面（半透明，比轮廓用）</label>
+            <label class="check switch"><input type="checkbox" id="refOnTop"> 盖在模型上面（半透明，比轮廓用）</label>
             <p class="note">把自己画的正面、侧面设定图垫在模型后面，对着它调体型。正面图从「正面」「背面」看得见，侧面图从「左侧」「右侧」看得见（画里的人脸朝左时从「左侧」看是正的，朝右的点「左右翻转」），转到斜着看会淡掉。「大小」是画里的人（去掉四周空白）有多高，选图时按现在的身高对齐、脚踩在地上。透视调小（10°–15°）比得更准。图只存在这个浏览器里，不进配置文件、撤销、截图和导出。</p>
           </div>
         </section>

@@ -4,10 +4,11 @@
  */
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { t } from '../i18n';
-import { clearListing, factsOf } from './catalog';
+import { clearListing, factsOf, listingKey } from './catalog';
 import { CUSTOM_EXAMPLES, CUSTOM_ID, PROVIDERS, type ProviderGroup, providerOf } from './providers';
 import { type Lineup, SetupError, humanError, lineup, pickModel, resolveFromSettings } from './session';
-import { THINKING, type Thinking, loadKey, loadSettings, maskKey, saveKey, saveSettings } from './settings';
+import { type Thinking, loadKey, loadSettings, maskKey, preferredThinking, saveKey, saveSettings, thinkingKey } from './settings';
+import { thinkingLabel, thinkingPlan } from './thinking';
 import { type Route, detectRoute } from './transport';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
@@ -18,7 +19,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 }
 
 const GROUP_LABEL: Record<ProviderGroup, string> = { cn: t('国内'), intl: t('国外'), custom: t('其他') };
-const THINKING_LABEL: Record<Thinking, string> = { off: t('不思考（最快）'), low: t('浅'), medium: t('中'), high: t('深（慢、贵）') };
 /** 模型下拉框里「手填型号」那一项 */
 const OWN_MODEL = '__own__';
 
@@ -119,12 +119,8 @@ export function mountSettings(box: HTMLElement, hooks: { changed: () => void }):
   box.append(visionRow);
 
   const selThinking = el('select');
-  for (const v of THINKING) {
-    const o = el('option', '', THINKING_LABEL[v]);
-    o.value = v;
-    selThinking.append(o);
-  }
-  const fThinking = field(t('思考深度'), selThinking, t('想得越深越准，但更慢、更费钱；改个数量用「不思考」就够了'));
+  const thinkingNote = el('p', 'note');
+  field(t('思考深度'), selThinking).append(thinkingNote);
 
   const btnTest = el('button', 'btn', t('测试连接'));
   btnTest.type = 'button';
@@ -203,7 +199,7 @@ export function mountSettings(box: HTMLElement, hooks: { changed: () => void }):
     visionRow.hidden = !custom;
     customUrl.value = s.customBaseUrl;
     vision.checked = s.customVision;
-    selThinking.value = s.thinking;
+    selThinking.disabled = true;
     const key = loadKey(p.id);
     keyInput.value = '';
     keyInput.placeholder = key ? t('已填：{key}（要换就重新填）', { key: maskKey(key) }) : custom ? t('不需要的就空着（例如本机 Ollama）') : t('粘贴这家的钥匙');
@@ -227,6 +223,8 @@ export function mountSettings(box: HTMLElement, hooks: { changed: () => void }):
       problem = err instanceof SetupError ? err.message : humanError(err instanceof Error ? err.message : String(err), 'direct');
     }
     if (token !== listToken) return;
+    // 对话可能已按旧缓存载入，取到新列表后同步更新顶栏和下一轮请求。
+    if (l?.refreshed) hooks.changed();
     selModel.disabled = false;
     btnRefresh.disabled = false;
     shown = l?.list ?? [];
@@ -239,10 +237,24 @@ export function mountSettings(box: HTMLElement, hooks: { changed: () => void }):
     ownModel.hidden = inList || (!custom && !chosenId);
     ownModel.value = inList ? '' : chosenId || (custom ? s.customModel : '');
     facts.textContent = describeFacts(model);
-    // 模型不会思考：思考深度用不上
-    const thinks = Boolean(model?.reasoning);
-    selThinking.disabled = !thinks;
-    fThinking.title = thinks ? t('想得越深越准，但更慢、更费钱；改个数量用「不思考」就够了') : t('这个模型不会思考，这一项用不上');
+    const wanted = preferredThinking(s, chosenId);
+    const plan = model?.reasoning ? thinkingPlan(model, wanted) : null;
+    selThinking.replaceChildren();
+    if (plan && plan.levels.length) {
+      for (const v of plan.levels) selThinking.add(new Option(thinkingLabel(v, plan.levels), v));
+      selThinking.value = plan.level;
+      selThinking.disabled = plan.levels.length < 2;
+      const source = model?.thinkingSource === 'provider' ? t('档位来自服务商。')
+        : model?.thinkingSource === 'family' ? t('档位按同系列型号推断。') : t('档位来自 pi 内置模型表。');
+      thinkingNote.textContent = source + ' ' + (plan.level !== wanted
+        ? t('当前模型不支持原档位，下一轮使用「{level}」。', { level: thinkingLabel(plan.level, plan.levels) })
+        : t('下一轮生效。思考越深，可能越慢、越费钱。'));
+    } else {
+      selThinking.add(new Option(t('不可调节'), 'off'));
+      thinkingNote.textContent = model?.thinkingSource === 'unknown'
+        ? t('服务商只说明支持思考，没有列出档位。使用模型默认设置。')
+        : t('当前模型或接口未提供可用的思考档位。');
+    }
 
     if (problem) listInfo.textContent = problem;
     else if (l?.listError) listInfo.textContent = t('没能从服务商取到模型列表（{why}），先用内置的预设。', { why: humanError(l.listError, l.route) });
@@ -299,17 +311,19 @@ export function mountSettings(box: HTMLElement, hooks: { changed: () => void }):
     if (!keyInput.value.trim()) return;
     const id = providerOf(loadSettings().provider).id;
     saveKey(id, keyInput.value);
-    clearListing(id);
+    clearListing(listingKey(id, loadSettings().customBaseUrl));
     changed('always', true);
   });
   keyClear.addEventListener('click', () => {
     const id = providerOf(loadSettings().provider).id;
     saveKey(id, '');
-    clearListing(id);
+    clearListing(listingKey(id, loadSettings().customBaseUrl));
     changed('never');
   });
   selThinking.addEventListener('change', () => {
-    saveSettings({ thinking: selThinking.value as Thinking });
+    if (selThinking.disabled || !chosenId) return;
+    const s = loadSettings();
+    saveSettings({ thinkingFor: { ...s.thinkingFor, [thinkingKey(s, chosenId)]: selThinking.value as Thinking } });
     changed('never');
   });
 
@@ -319,10 +333,12 @@ export function mountSettings(box: HTMLElement, hooks: { changed: () => void }):
     const started = performance.now();
     let route: Route = 'direct';
     try {
-      const r = await resolveFromSettings(loadSettings());
+      const settings = loadSettings();
+      const r = await resolveFromSettings(settings);
       route = r.route;
-      if (!r.apiKey && providerOf(loadSettings().provider).id !== CUSTOM_ID) throw new SetupError(t('还没填钥匙。'));
-      const reply = await r.models.completeSimple(r.model, { messages: [{ role: 'user', content: 'Reply with the single word: ok', timestamp: Date.now() }] }, { apiKey: r.apiKey, maxTokens: 64 });
+      if (!r.apiKey && providerOf(settings.provider).id !== CUSTOM_ID) throw new SetupError(t('还没填钥匙。'));
+      const { reasoning, onPayload } = thinkingPlan(r.model, preferredThinking(settings, r.model.id));
+      const reply = await r.models.completeSimple(r.model, { messages: [{ role: 'user', content: 'Reply with the single word: ok', timestamp: Date.now() }] }, { apiKey: r.apiKey, maxTokens: 64, reasoning, onPayload });
       if (reply.stopReason === 'error') throw new Error(reply.errorMessage ?? '');
       testOut.textContent = t('连上了：{model}，用时 {ms} 毫秒。', { model: r.model.id, ms: Math.round(performance.now() - started) });
     } catch (err) {

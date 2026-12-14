@@ -11,6 +11,8 @@ import { type Posing, cleanPosing, emptyPosing } from '../pose/posing';
 import type { PoseRegion } from '../pose/blend';
 import { type WholeFreeze, cleanWholeFreeze, holdFrozen } from './freeze';
 import { cleanPoseLock } from './poseLock';
+import type { PoseTilt } from '../pose/rig';
+import { type Stroke, readStrokes } from './sculpt';
 
 /* ---------------- 部件数量 ---------------- */
 
@@ -111,6 +113,8 @@ export type ShapeKey =
   | 'height'
   | 'headRatio'
   | 'build'
+  | 'anatomy'
+  | 'poseCorrect'
   | 'shoulders'
   | 'bust'
   | 'waist'
@@ -148,6 +152,8 @@ export const SHAPE_DEFS: readonly ShapeDef[] = [
   { key: 'height', label: t('身高'), min: 1.2, max: 2.2, step: 0.01, def: 1.62, unit: 'm' },
   { key: 'headRatio', label: t('头身比'), min: 6, max: 9, step: 0.1, def: 7.5 },
   { key: 'build', label: t('体格'), min: 0.7, max: 1.5, step: 0.01, def: 1, safe: [0.8, 1.3] },
+  { key: 'anatomy', label: t('解剖细节'), min: 0, max: 1, step: 0.01, def: 0 },
+  { key: 'poseCorrect', label: t('姿势关节修正'), min: 0, max: 1, step: 0.01, def: 0 },
   { key: 'shoulders', label: t('肩宽'), min: 0.75, max: 1.6, step: 0.01, def: 1, safe: [0.85, 1.3] },
   { key: 'bust', label: t('胸部大小'), min: 0.3, max: 3.4, step: 0.01, def: 1, safe: [0.3, 1.6] },
   { key: 'waist', label: t('腰宽'), min: 0.7, max: 1.6, step: 0.01, def: 1, safe: [0.8, 1.3] },
@@ -322,6 +328,9 @@ export type CharacterChoice = CharacterId | typeof OWN_CHARACTER;
 
 /** 网格：融合成一整块 / 保留 v1 的分部件 */
 export const MESH_MODES = ['fused', 'parts'] as const;
+/** 单个部件与周围的接法。没指定时，沿用智能融合的自动判断。 */
+export const JOINS = ['auto', 'root', 'gap', 'full'] as const;
+export type Join = (typeof JOINS)[number];
 export type MeshMode = (typeof MESH_MODES)[number];
 
 /* ---------------- 头发 ---------------- */
@@ -409,12 +418,33 @@ export const CHEST_ROW = { min: 1, max: 4, def: 2 } as const;
 /** 融合圆角的半径：不同部件交界处（肩、髋、颈）圆滑过渡的范围，米（按标准人台算） */
 export const BLEND = { min: 0, max: 0.04, step: 0.001, def: 0.02 } as const;
 
+/** 多头柔性融合只调整两颗头交界处的圆角，三项都按百分比存。 */
+export interface HeadContact {
+  enabled: boolean;
+  softness: number;
+  contour: number;
+  groove: number;
+}
+const DEFAULT_HEAD_CONTACT: HeadContact = { enabled: true, softness: 90, contour: 25, groove: 0 };
+function readHeadContact(value: unknown): HeadContact {
+  const src = isRecord(value) ? value : {};
+  const percent = (v: unknown, fallback: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? clamp(Math.round(v), 0, 100) : fallback;
+  return {
+    enabled: src.enabled === true,
+    softness: percent(src.softness, DEFAULT_HEAD_CONTACT.softness),
+    contour: percent(src.contour, DEFAULT_HEAD_CONTACT.contour),
+    groove: percent(src.groove, DEFAULT_HEAD_CONTACT.groove),
+  };
+}
+
 /* ---------------- 手动微调 ---------------- */
 
 export type Vec3 = [number, number, number];
 
 /** 单个部件实例的覆盖值；缺省的分量表示不覆盖。 */
 export interface PartOverride {
+  join?: Join;
   /**
    * 位置偏移，沿父部件的轴：X 是角色的左手边，Y 朝上，Z 朝前（父部件是头时，就是头自己的左、上、前）。
    * 单位是摆位用的标准人台（1.76 m 上下）的米：身高、头的大小变了，偏移跟着等比变化。
@@ -447,8 +477,9 @@ export function cleanOverride(o: PartOverride): PartOverride | null {
   const position = tidy(o.position, -L.position, L.position, 4, 0);
   const rotation = tidy(o.rotation, -L.rotation, L.rotation, 2, 0);
   const scale = tidy(o.scale, L.scaleMin, L.scaleMax, 3, 1);
-  if (!position && !rotation && !scale && !o.hidden) return null;
-  return { ...(position && { position }), ...(rotation && { rotation }), ...(scale && { scale }), ...(o.hidden && { hidden: true }) };
+  const join = pick(JOINS, o.join, 'auto');
+  if (!position && !rotation && !scale && !o.hidden && join === 'auto') return null;
+  return { ...(position && { position }), ...(rotation && { rotation }), ...(scale && { scale }), ...(o.hidden && { hidden: true }), ...(join !== 'auto' && { join }) };
 }
 
 /* ---------------- 体块：手工加的部件 ---------------- */
@@ -458,6 +489,8 @@ export function cleanOverride(o: PartOverride): PartOverride | null {
  * 复制出来的部件用 id 定的号段起名（Arm_01_L 的第 1 块是 Arm_101_L），之后和别的部件一样记手动微调
  */
 export interface AddedBlock {
+  /** 从表面长出的基础部件，原身没有这一类时用同款素体的标准部件。 */
+  seed?: boolean;
   /** 第几块，从 1 起。左右一对一起加的两条用同一个 id（Arm_101_L、Arm_101_R），这样「同时调整对侧」照旧认得 */
   id: number;
   /** 照哪个部件复制（实例名）；这个部件现在不在（改了数量）时这一块不出现 */
@@ -519,7 +552,7 @@ export function cleanBlocks(value: unknown): Blocks {
     if (!isRecord(raw) || typeof raw.from !== 'string' || !raw.from) continue;
     if (typeof raw.id !== 'number' || !Number.isInteger(raw.id) || raw.id < 1) continue;
     const shift = readVec3(raw.shift);
-    added.push({ id: raw.id, from: raw.from, ...(shift && { shift }), ...(raw.piece === true && { piece: true }) });
+    added.push({ id: raw.id, from: raw.from, ...(shift && { shift }), ...(raw.piece === true && { piece: true }), ...(raw.seed === true && { seed: true }) });
   }
   const attach: Record<string, Attached> = {};
   for (const [name, raw] of Object.entries(isRecord(value) && isRecord(value.attach) ? value.attach : {})) {
@@ -614,6 +647,9 @@ export interface BodySpec {
   ringHipsPerRow: number;
   hair: HairSpec;
   meshMode: MeshMode;
+  /** 根据关节和相邻部件调整融合范围 */
+  smartFusion: boolean;
+  headContact: HeadContact;
   /** 融合圆角的半径，见 BLEND */
   blend: number;
   /** 手动微调（白模人台、二次元素体）。键是部件实例名，例如 "Arm_02_L"、"Head_01"、"Tail_03" */
@@ -634,8 +670,14 @@ export interface BodySpec {
   torsoCharacters?: TorsoCharacters;
   /** 体块组装：手工加的部件（见 Blocks）。成品角色不看它 */
   blocks?: Blocks;
+  /** 局部雕刻，按落笔先后重放。 */
+  sculpt?: Stroke[];
   /** 摆姿势时锁定的部位（见 model/poseLock.ts）：圆点不给、拖不动，套姿势、还原、初始化都跳过它。没锁就不写 */
   poseLock?: PoseRegion[];
+  /** 末端骨骼名，区分同侧的多条手臂和腿。 */
+  limbLocks?: string[];
+  /** 只在摆姿势时生效，不写进关节旋转。 */
+  poseTilt?: PoseTilt;
   /** 整个角色冻结（见 model/freeze.ts）：冻结时的整份设定，什么都改不了；没冻结就不写 */
   wholeFreeze?: WholeFreeze;
 }
@@ -704,6 +746,8 @@ export function defaultSpec(): BodySpec {
     ringHipsPerRow: RING_HIPS_PER_ROW.def,
     hair: defaultHair(),
     meshMode: 'fused',
+    smartFusion: true,
+    headContact: { ...DEFAULT_HEAD_CONTACT },
     blend: BLEND.def,
     overrides: {},
     characterOverrides: {},
@@ -931,6 +975,7 @@ function readOverrides(v: unknown): Record<string, PartOverride> {
   for (const [name, raw] of Object.entries(v)) {
     if (!isRecord(raw)) continue;
     const o = cleanOverride({
+      join: pick(JOINS, raw.join, 'auto'),
       position: readVec3(raw.position),
       rotation: readVec3(raw.rotation),
       scale: readVec3(raw.scale),
@@ -1014,6 +1059,9 @@ export function normalizeSpec(input: unknown): BodySpec {
     ringHipsPerRow: clampInt(src.ringHipsPerRow, RING_HIPS_PER_ROW),
     hair: clampHair(src.hair),
     meshMode: pick(MESH_MODES, src.meshMode, 'fused'),
+    // 老配置的融合结果保持原样。空白起步跟 defaultSpec 一致。
+    smartFusion: typeof src.smartFusion === 'boolean' ? src.smartFusion : src.version === undefined,
+    headContact: src.headContact === undefined && src.version === undefined ? { ...DEFAULT_HEAD_CONTACT } : readHeadContact(src.headContact),
     blend: clampBlend(src.blend),
     overrides: readOverrides(src.overrides),
     characterOverrides: readOverrides(src.characterOverrides),
@@ -1023,8 +1071,19 @@ export function normalizeSpec(input: unknown): BodySpec {
     blocks: cleanBlocks(src.blocks),
   };
   // 锁定的部位、整个角色冻结（见 model/poseLock.ts、model/freeze.ts）：没有就不写，和以前的存档一模一样
+  const sculpt = readStrokes(src.sculpt);
+  if (sculpt.length) out.sculpt = sculpt;
   const poseLock = cleanPoseLock(src);
   if (poseLock.length) out.poseLock = poseLock;
+  if (isRecord(src.poseTilt)) {
+    const angle = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? Math.round(clamp(v, -180, 180) * 10) / 10 : 0;
+    const x = angle(src.poseTilt.x), z = angle(src.poseTilt.z);
+    if (x || z) out.poseTilt = { x, z };
+  }
+  if (Array.isArray(src.limbLocks)) {
+    const names = src.limbLocks.filter((v): v is string => typeof v === 'string' && /^(Hand|Foot)(_[LR])?(\.\d+)?$/.test(v));
+    if (names.length) out.limbLocks = [...new Set(names)];
+  }
   const whole = cleanWholeFreeze(src.wholeFreeze, normalizeSpec);
   if (whole) out.wholeFreeze = whole;
   return holdFrozen(out);

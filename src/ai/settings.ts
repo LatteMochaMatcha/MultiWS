@@ -7,8 +7,8 @@ const ON_KEY = 'oc-ai-on';
 const SETTINGS_KEY = 'oc-ai-settings';
 const KEY_PREFIX = 'oc-ai-key:';
 
-/** 思考深度：照 pi 的分级，界面上只给四档 */
-export const THINKING = ['off', 'low', 'medium', 'high'] as const;
+/** 保存用户偏好的档位。模型能用哪些档由 thinking.ts 决定。 */
+export const THINKING = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type Thinking = (typeof THINKING)[number];
 
 export interface AiSettings {
@@ -17,14 +17,25 @@ export interface AiSettings {
   model: string;
   /** 每家各自选过的模型：换服务商再换回来，还是原来选的那个 */
   modelFor: Record<string, string>;
+  /** 旧版通用选择留作首次使用的偏好。改档只记在对应服务商和型号下。 */
   thinking: Thinking;
+  thinkingFor: Record<string, Thinking>;
   /** 「自定义（兼容 OpenAI）」那一家的地址、型号、能不能看图 */
   customBaseUrl: string;
   customModel: string;
   customVision: boolean;
 }
 
-const DEFAULTS: AiSettings = { provider: 'deepseek', model: '', modelFor: {}, thinking: 'off', customBaseUrl: '', customModel: '', customVision: false };
+const DEFAULTS: AiSettings = { provider: 'deepseek', model: '', modelFor: {}, thinking: 'off', thinkingFor: {}, customBaseUrl: '', customModel: '', customVision: false };
+
+export function thinkingKey(s: AiSettings, id: string): string {
+  const endpoint = s.provider === 'custom' ? s.customBaseUrl.trim().replace(/\/+$/, '') : '';
+  return JSON.stringify([s.provider, endpoint, id]);
+}
+
+export function preferredThinking(s: AiSettings, id: string): Thinking {
+  return s.thinkingFor[thinkingKey(s, id)] ?? s.thinking;
+}
 
 /** 这一次打开以后拨过的：存不了的时候（无痕窗口）照它算 */
 let onNow: boolean | undefined;
@@ -68,6 +79,9 @@ export function loadSettings(): AiSettings {
   // 以前只记了一个：算成当时那一家选的
   if (s.model && !s.modelFor[s.provider]) s.modelFor = { ...s.modelFor, [s.provider]: s.model };
   if (typeof saved.thinking === 'string' && (THINKING as readonly string[]).includes(saved.thinking)) s.thinking = saved.thinking;
+  if (saved.thinkingFor && typeof saved.thinkingFor === 'object') {
+    s.thinkingFor = Object.fromEntries(Object.entries(saved.thinkingFor).filter(([, v]) => THINKING.includes(v)));
+  }
   if (typeof saved.customBaseUrl === 'string') s.customBaseUrl = saved.customBaseUrl;
   if (typeof saved.customModel === 'string') s.customModel = saved.customModel;
   if (typeof saved.customVision === 'boolean') s.customVision = saved.customVision;

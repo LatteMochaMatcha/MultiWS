@@ -25,6 +25,7 @@ import { type Skeleton, buildSkeleton } from '../rig/skeleton';
 import { type SkinWeights, bindGrafts, skinVertices } from '../rig/skin';
 import { type FuseOptions, type Staged, stageParts } from './fuse';
 import { type LegSlit, closeSlits, legSlits, slitOwner, slitParts } from './legSlit';
+import { refusesPosed } from './posedField';
 import type { BlockMemo, FusedMesh } from './surfaceNets';
 
 /** 这副身体融合时的姿势和静止姿势是不是不一样 */
@@ -50,7 +51,9 @@ export function bindParts(parts: readonly Part[]): Part[] {
       return unshape ? mat3Apply(unshape, local) : local;
     };
     const bones = part.bones?.map((bone) => (bone.parent && own.has(bone.parent) ? bone : { ...bone, head: stay(bone.head), tail: stay(bone.tail) }));
-    return { ...rest, quat, ...(bones ? { bones } : {}) };
+    // 算权重前手臂已经彼此错开，留缝过宽会改变肩头的权重，举手时把少数边拉长。
+    const spread = part.type === 'arm' && part.join === 'auto';
+    return { ...rest, ...(spread ? { spreadForSkin: true } : {}), quat, ...(bones ? { bones } : {}) };
   });
 }
 
@@ -208,7 +211,22 @@ const LEG_SKIN_EVEN = { rounds: 12, pull: 0.6, rings: 3, tuned: 0.0095 };
  * 腿一张开，这一圈就支成一排锯齿。匀过以后从跟胯到跟腿是渐渐过去的。
  * 两条腿的皮不互相匀（另一条腿的皮不算邻居）：不然刀白切了
  */
-function evenLegSkin(mesh: FusedMesh, weights: SkinWeights, parts: readonly Part[], skeleton: Skeleton, legSkin: Uint8Array) {
+export function evenLegSkin(mesh: FusedMesh, weights: SkinWeights, parts: readonly Part[], skeleton: Skeleton, legSkin: Uint8Array, hipSeam = false) {
+  // 大腿抬高时，臀部和腿根交界处的权重跳变会翻出一条缝。沿连着的网格把这一圈也匀开，
+  // 不按空间距离找邻居，以免两腿挨着时又分走对方的权重。
+  if (hipSeam) {
+    const bones = new Set(parts.filter((p) => p.type === 'leg').map((p) => p.name));
+    const onLeg = skeleton.bones.map((b) => bones.has(b.part));
+    const amount = new Float32Array(legSkin.length);
+    for (let v = 0; v < amount.length; v++) {
+      for (let k = v * 4; k < v * 4 + 4; k++) if (onLeg[weights.joints[k]]) amount[v] += weights.weights[k];
+    }
+    const tri = mesh.triangles;
+    for (let i = 0; i < tri.length; i++) {
+      const a = tri[i], b = tri[i % 3 === 2 ? i - 2 : i + 1];
+      if (a < amount.length && b < amount.length && Math.abs(amount[a] - amount[b]) > 0.025) legSkin[a] = legSkin[b] = 1;
+    }
+  }
   if (!legSkin.includes(1)) return;
   const { triangles } = mesh;
   const limit = legSkin.length;
@@ -425,7 +443,7 @@ export function skinnedSteps(parts: Part[], options: FuseOptions) {
       return share >= 0.5;
     });
     settleGenitals(mesh, weights, bound, skeleton, legSkin);
-    evenLegSkin(mesh, weights, bound, skeleton, legSkin);
+    evenLegSkin(mesh, weights, bound, skeleton, legSkin, slits.length === 1 && refusesPosed({ parts, scale: 1 }));
     const skin = bindGrafts(weights, mesh, skeleton);
     // 转回去用的是对偶四元数：手臂要转几十上百度，线性混合会把肩头压瘪
     if (hasBindPose(parts)) skinVerticesDualInPlace(mesh.positions, mesh.normals, skin.joints, skin.weights, unbindMatrices(parts, bound, skeleton));

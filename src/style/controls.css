@@ -1,0 +1,209 @@
+/* 基础和控件：按钮、连在一起的按钮组、加减号、滑块、勾选框、开关、输入框、下拉框、小标签、对话框。
+   照 Material 3 Expressive：按钮是全圆角，按下去变成圆角方块（shape morph）；选中的那一格反过来变成全圆。
+   状态层（鼠标移上去 8%、按下 12%）叠在底色上：每种控件把自己的「内容色」写在 --st 里，文件最后一段统一叠。 */
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--md-surface-container);color:var(--md-on-surface);font-family:var(--f-body);font-size:14px;line-height:1.45;-webkit-tap-highlight-color:transparent}
+/* 连点两下不要把整页放大（加减号要连着点） */
+button,label,summary,select,input{touch-action:manipulation}
+::selection{background:var(--md-primary);color:var(--md-on-primary)}
+a{color:var(--md-primary-ink)}
+
+/* ---------- 按钮 ----------
+   .btn 缺省是描边按钮；.primary 实心；.ghost 文字按钮；.danger 危险的操作；aria-pressed 是按下去的开关 */
+.btn{--st:var(--md-on-surface-variant-rgb);display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--ctl);padding:4px var(--ctl-pad);
+  font:inherit;font-size:13px;font-weight:500;line-height:1.25;text-align:center;color:var(--md-on-surface-variant);
+  background-color:transparent;border:1px solid var(--md-outline-variant);border-radius:var(--ctl-r);cursor:pointer;-webkit-user-select:none;user-select:none;
+  transition:border-radius var(--md-spatial-fast),background-color var(--md-effects),color var(--md-effects),border-color var(--md-effects),box-shadow var(--md-effects)}
+.btn:active:not(:disabled){border-radius:var(--md-sm)}
+.btn.primary{--st:var(--md-on-primary-rgb);background-color:var(--md-primary);border-color:transparent;color:var(--md-on-primary)}
+@media (hover:hover){.btn.primary:hover:not(:disabled){box-shadow:var(--md-elev-1)}}
+.btn.ghost{--st:var(--md-primary-rgb);border-color:transparent;color:var(--md-primary-ink);white-space:nowrap}
+.btn.danger{--st:var(--md-error-rgb);color:var(--md-error);border-color:rgba(var(--md-error-rgb),.5)}
+/* 按下去的开关、一排里选中的那一个（表情、嘴型、哪张脸）：换成容器色，圆角收成方一点的 */
+.btn[aria-pressed="true"]{--st:var(--md-on-secondary-container-rgb);background-color:var(--md-secondary-container);border-color:transparent;color:var(--md-on-secondary-container);border-radius:var(--md-md)}
+.btn:disabled{opacity:.38;cursor:not-allowed}
+.btn.file{position:relative}
+.btn svg{flex:none}
+
+/* ---------- 切换按钮组（一排单选）----------
+   这一种不照 M3E 的「连在一起的按钮组」，是下凹式的：整排是一道下凹的槽（上沿一道内阴影、下沿一道亮边，
+   颜色见 tokens.css 的 --groove*），没选的几格就是槽本身，中间只隔一道细线；
+   选中的那一格是槽里凸起来的一颗主色药丸（::before 画的，四边各缩进 2px），槽围着它，所以没选的部分朝它是内凹的圆弧。 */
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(min-content,1fr);border-radius:var(--ctl-r);overflow:hidden;
+  background-color:var(--groove);box-shadow:inset 0 1px 3px var(--groove-3),inset 0 -1px 0 var(--groove-lit)}
+.seg label{--st:var(--md-on-surface-variant-rgb);position:relative;z-index:0;display:flex;align-items:center;justify-content:center;min-width:0;min-height:var(--ctl);padding:3px 8px;
+  border-radius:var(--ctl-r);color:var(--md-on-surface-variant);
+  font-size:13px;font-weight:500;line-height:1.2;text-align:center;white-space:nowrap;cursor:pointer;-webkit-user-select:none;user-select:none;
+  transition:border-radius var(--md-spatial-fast),color var(--md-effects)}
+/* 英文的选项名长：放不下就折成两行，别溢出格子 */
+:root[data-lang="en"] .seg label{white-space:normal}
+/* 日文只在译文里放了零宽空格的地方折行（「ヒューマン​タウロス」），别把片假名词从中间断开 */
+:root[data-lang="ja"] .seg label{white-space:normal;word-break:keep-all}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg:not(.off) label:not(.on):not(.off):active{border-radius:var(--md-sm)}
+/* 两格没选的之间一道细线（前面有看得见的格子才画；挨着选中那格的不画） */
+.seg label:not([hidden])~label::after{content:"";position:absolute;left:0;top:28%;height:44%;width:1px;background-color:var(--groove-2)}
+.seg label.on::after,.seg label.on+label::after,.seg.grid3 label:nth-child(3n+1)::after{display:none}
+.seg label.on{--st:var(--md-on-primary-rgb);color:var(--md-on-primary)}
+.seg label.on::before{content:"";position:absolute;z-index:-1;top:2px;right:2px;bottom:2px;left:2px;border-radius:calc(var(--ctl-r) - 2px);
+  background-color:var(--md-primary);box-shadow:var(--md-elev-1);animation:md-seg-in var(--md-spatial-fast)}
+@keyframes md-seg-in{from{transform:scale(.86);opacity:.5}}
+.seg.off{opacity:.38}
+.seg.off label,.seg label.off{cursor:default}
+/* 四选一里不能选的那一格（成品角色不能围成一圈） */
+.seg label.off{opacity:.38}
+/* 选项多、一行排不下的（腿的六种排法）：三个一行，排成两行 */
+.seg.grid3{grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr))}
+.seg.heads label{gap:4px}
+.seg .dot{width:10px;height:10px;border-radius:50%;border:1px solid var(--edge);flex:none}
+.seg .dot.plain{background:repeating-linear-gradient(135deg,currentColor 0 1.5px,transparent 1.5px 3.5px)!important}
+
+/* ---------- 加减号 ---------- */
+.stepper{display:flex;align-items:center;gap:4px}
+.stepper button{--st:var(--md-on-surface-variant-rgb);flex:none;display:grid;place-items:center;width:var(--ctl);height:var(--ctl);padding:0;font:inherit;font-size:18px;line-height:1;
+  border:0;border-radius:var(--ctl-r);background-color:var(--md-surface-container-highest);color:var(--md-on-surface-variant);cursor:pointer;
+  transition:border-radius var(--md-spatial-fast),background-color var(--md-effects)}
+.stepper button:active:not(:disabled){border-radius:var(--md-sm)}
+.stepper button:disabled{opacity:.38;cursor:default}
+.stepper output{min-width:2.4ch;text-align:center;font-family:var(--f-mono);font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--md-on-surface)}
+.stepper output.mixed::after{content:'*';margin-left:1px}
+
+/* ---------- 滑块（Expressive：粗轨道，一根竖着的把手，把手两边各空一道缝）----------
+   轨道是把手自己画的：border-image 往左拉出一条主色的、往右拉出一条浅色的，都从把手外 6px 起；
+   输入框裁掉多出去的，两头用遮罩修成半圆（把手比轨道高，中间那一段整高都留着）。 */
+input[type="range"]{-webkit-appearance:none;appearance:none;display:block;width:100%;min-width:0;height:var(--ctl);margin:0;padding:0 10px;background:none;cursor:pointer;overflow:hidden;
+  --trk:16px;--on:var(--md-primary);--off:var(--md-secondary-container);
+  -webkit-mask:linear-gradient(#000,#000) center/calc(100% - 16px) 100% no-repeat,radial-gradient(circle closest-side,#000 96%,transparent) left center/var(--trk) var(--trk) no-repeat,radial-gradient(circle closest-side,#000 96%,transparent) right center/var(--trk) var(--trk) no-repeat;
+  mask:linear-gradient(#000,#000) center/calc(100% - 16px) 100% no-repeat,radial-gradient(circle closest-side,#000 96%,transparent) left center/var(--trk) var(--trk) no-repeat,radial-gradient(circle closest-side,#000 96%,transparent) right center/var(--trk) var(--trk) no-repeat}
+input[type="range"]::-webkit-slider-runnable-track{height:100%;background:none}
+input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:4px;height:100%;border-radius:2px;background:var(--on);
+  border-image:linear-gradient(90deg,var(--on) 50%,var(--off) 0) 0 1/calc(50% - var(--trk)/2) 100vw/0 calc(100vw + 6px);
+  transition:width var(--md-effects-fast)}
+input[type="range"]::-moz-range-track{height:100%;background:none}
+input[type="range"]::-moz-range-thumb{width:4px;height:100%;border:0;border-radius:2px;background:var(--on);
+  border-image:linear-gradient(90deg,var(--on) 50%,var(--off) 0) 0 1/calc(50% - var(--trk)/2) 100vw/0 calc(100vw + 6px)}
+/* 按住时把手变细 */
+input[type="range"]:active::-webkit-slider-thumb{width:2px}
+input[type="range"]:focus-visible{outline:var(--md-focus);outline-offset:-3px;border-radius:var(--md-sm)}
+input[type="range"]:disabled{cursor:default;--on:var(--md-outline);--off:var(--md-surface-container-highest)}
+.sliders{display:flex;flex-direction:column;gap:4px}
+.slider{display:grid;grid-template-columns:5.2em 1fr auto;align-items:center;gap:10px;min-height:var(--ctl)}
+.slider label{font-size:13px;color:var(--md-on-surface-variant)}
+.slider.off{opacity:.38}
+.slider output{min-width:4em;font-family:var(--f-mono);font-size:12px;text-align:right;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
+/* 读数：数字是个能直接打字的框（view/sliderBox.ts 照 <output> 里的字现做的），前后的字（单位、「左」「离地」之类）照原样摆在两边 */
+.slider-val{display:flex;align-items:center;gap:3px;min-width:5em;height:26px;padding:0 6px;border:1px solid var(--md-outline-variant);border-radius:var(--md-xs);
+  font-family:var(--f-mono);font-size:12px;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:text;transition:border-color var(--md-effects-fast)}
+@media (hover:hover){.slider-val:hover{border-color:var(--md-outline)}}
+.slider-val:focus-within{border-color:var(--md-primary-ink);box-shadow:inset 0 0 0 1px var(--md-primary-ink)}
+.slider .slider-num,.slider .slider-num:hover,.slider .slider-num:focus{flex:1 1 2.4em;width:2.4em;min-width:0;min-height:0;height:100%;padding:0;border:0;border-radius:0;background:none;box-shadow:none;outline:none;
+  font-family:inherit;font-size:inherit;text-align:right;color:var(--md-on-surface);font-variant-numeric:tabular-nums}
+.slider .slider-num:disabled{color:var(--md-on-surface-variant)}
+@media (pointer:coarse){.slider-val{height:32px;min-width:5.2em;font-size:14px}}
+
+/* ---------- 勾选框 ---------- */
+input[type="checkbox"]{-webkit-appearance:none;appearance:none;flex:none;width:18px;height:18px;margin:0;padding:0;border:2px solid var(--md-on-surface-variant);border-radius:2px;
+  background:transparent center/16px 16px no-repeat;cursor:pointer;transition:background-color var(--md-effects-fast),border-color var(--md-effects-fast)}
+input[type="checkbox"]:checked{background-color:var(--md-primary);border-color:var(--md-primary-ink);background-image:var(--md-img-check)}
+input[type="checkbox"]:disabled{opacity:.38;cursor:default}
+.check{display:flex;align-items:center;gap:10px;min-height:var(--ctl);font-size:13px;cursor:pointer}
+.check:has(input:disabled){cursor:default}
+/* 开关：一项设定的开和关（显示成人部件、显示地面……）。字在左，开关在右 */
+.check.switch{flex-direction:row-reverse;justify-content:space-between;gap:16px;min-height:40px}
+.check.switch input{width:52px;height:32px;border:2px solid var(--md-outline);border-radius:16px;
+  background:radial-gradient(circle closest-side,var(--md-outline) 96%,transparent) no-repeat 6px 50%/16px 16px var(--md-surface-container-highest);
+  transition:background-position var(--md-spatial-fast),background-size var(--md-spatial-fast),background-color var(--md-effects),border-color var(--md-effects)}
+.check.switch input:checked{border-color:var(--md-primary-ink);
+  background:radial-gradient(circle closest-side,var(--md-on-primary) 96%,transparent) no-repeat calc(100% - 2px) 50%/24px 24px var(--md-primary)}
+/* 一组多选（显示哪些圆点、锁哪些部位、套到哪些部位）：做成筛选用的小标签，勾选框铺在字后面当底 */
+.checks{display:flex;flex-wrap:wrap;gap:8px}
+.checks .check{--st:var(--md-on-surface-variant-rgb);position:relative;z-index:0;min-height:var(--ctl);padding:0 12px;border-radius:var(--md-sm);font-weight:500;color:var(--md-on-surface-variant)}
+.checks .check input{position:absolute;z-index:-1;top:0;right:0;bottom:0;left:0;width:auto;height:auto;border:1px solid var(--md-outline-variant);border-radius:inherit;background-image:none;
+  transition:background-color var(--md-effects),border-color var(--md-effects)}
+.checks .check input:checked{background-color:var(--md-secondary-container);border-color:transparent;background-image:none}
+/* 认 :has() 的内核：选中的前面多一个勾 */
+@supports selector(:has(a)){
+  .checks .check:has(input:checked){padding-left:30px;color:var(--md-on-secondary-container)}
+  .checks .check input:checked{background:var(--md-secondary-container) var(--md-img-check-dim) 8px 50%/16px 16px no-repeat}
+}
+
+/* ---------- 输入框、下拉框（描边的文本框，圆角 4）---------- */
+textarea,select,input[type="text"],input[type="password"],input[type="number"],input:not([type]){font:inherit;font-size:14px;color:var(--md-on-surface);background-color:transparent;
+  border:1px solid var(--md-outline);border-radius:var(--md-xs);padding:5px 12px;min-height:var(--ctl);outline:0;
+  transition:border-color var(--md-effects-fast),box-shadow var(--md-effects-fast)}
+@media (hover:hover){textarea:hover,select:hover,input[type="text"]:hover,input[type="password"]:hover,input[type="number"]:hover,input:not([type]):hover{border-color:var(--md-on-surface)}}
+textarea:focus,select:focus,input[type="text"]:focus,input[type="password"]:focus,input[type="number"]:focus,input:not([type]):focus{border-color:var(--md-primary-ink);box-shadow:inset 0 0 0 1px var(--md-primary-ink)}
+textarea::placeholder,input::placeholder{color:var(--md-on-surface-variant);opacity:.8}
+textarea{width:100%;min-height:84px;resize:vertical;font-size:15px;line-height:1.5;padding:10px 12px}
+select{-webkit-appearance:none;appearance:none;width:100%;padding-right:32px;background-image:var(--md-img-caret);background-repeat:no-repeat;background-position:right 8px center;background-size:18px 18px;cursor:pointer}
+select option{background:var(--md-surface-container);color:var(--md-on-surface)}
+input[type="number"]{-moz-appearance:textfield}
+input[type="color"]{cursor:pointer}
+
+/* ---------- 小标签 ----------
+   .chip：从描述里认出来的部件（亮起的是认出来的）；能点的（已微调、已删除的部件）是 button.chip */
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;min-height:24px;padding:2px 10px;border-radius:var(--md-sm);border:1px solid var(--md-outline-variant);background-color:transparent;
+  font-family:var(--f-mono);font-size:12px;font-variant-numeric:tabular-nums;color:var(--md-on-surface-variant)}
+.chip.hit{background-color:var(--md-secondary-container);border-color:transparent;color:var(--md-on-secondary-container)}
+button.chip{--st:var(--md-on-surface-variant-rgb);min-height:28px;font-family:inherit;font-weight:500;color:var(--md-on-surface);cursor:pointer;transition:background-color var(--md-effects)}
+button.chip.hit{--st:var(--md-on-secondary-container-rgb);color:var(--md-on-secondary-container)}
+button.chip.fold{border-style:dashed;color:var(--md-on-surface-variant)}
+
+/* ---------- 图标按钮（顶栏的「更多」、AI 窗口、场景清单每行的小按钮）---------- */
+.icon-btn,.ai-icon,.figure-row .icon{--st:var(--md-on-surface-variant-rgb);flex:none;display:grid;place-items:center;padding:0;font:inherit;border:0;border-radius:var(--ctl-r);
+  background-color:transparent;color:var(--md-on-surface-variant);cursor:pointer;transition:border-radius var(--md-spatial-fast),background-color var(--md-effects),color var(--md-effects)}
+.icon-btn:active,.ai-icon:active:not(:disabled),.figure-row .icon:active:not(:disabled){border-radius:var(--md-sm)}
+/* 线条图标：跟着字的颜色 */
+.icon-btn svg,.round svg,.views .ico,.jump svg,.btn svg,.ai-icon svg,.flag-ico{stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- 对话框 ---------- */
+.vrm-dialog{width:min(420px,calc(100vw - 48px));max-height:calc(100% - 48px);border:0;border-radius:var(--md-xl);padding:24px;background:var(--md-surface-container-high);color:var(--md-on-surface);box-shadow:var(--md-elev-3)}
+.vrm-dialog[open]{animation:md-dialog-in var(--md-spatial-fast)}
+.vrm-dialog::backdrop{background:rgba(0,0,0,.4)}
+.vrm-dialog form{display:flex;flex-direction:column;gap:14px}
+.vrm-dialog h2{margin:0 0 2px;font-size:22px;font-weight:600;line-height:1.3;letter-spacing:0;color:var(--md-on-surface)}
+.vrm-dialog .note{font-size:13px;line-height:1.55}
+.vrm-dialog .field>span,.vrm-dialog .field>label{font-size:12px;font-weight:500;color:var(--md-on-surface-variant)}
+.vrm-dialog input:not([type="checkbox"]):not([type="range"]),.vrm-dialog select{min-height:44px}
+/* 对话框底下的按钮：靠右一排，「取消」是文字按钮，确定的那个是实心的 */
+.vrm-dialog .actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:6px}
+.vrm-dialog .actions .btn{min-height:40px;padding-inline:16px;border-radius:20px;font-size:14px}
+.vrm-dialog .actions .btn:active{border-radius:var(--md-sm)}
+.vrm-dialog .actions .btn:not(.primary){--st:var(--md-primary-rgb);border-color:transparent;color:var(--md-primary-ink)}
+.vrm-dialog .actions .btn.primary{padding-inline:24px}
+#askDialog p{margin:0;font-size:14px;line-height:1.6;color:var(--md-on-surface-variant)}
+/* 保存配置、姿势时填文件名：名字框后面跟着固定的扩展名 */
+.name-row{display:flex;align-items:center;gap:8px}
+.name-row input{flex:1;min-width:0}
+.name-row span{color:var(--md-on-surface-variant);font-family:var(--f-mono);font-size:13px}
+@keyframes md-dialog-in{from{opacity:0;transform:scale(.92)}}
+@keyframes md-pop-in{from{opacity:0;transform:scale(.9)}}
+@keyframes md-rise-in{from{opacity:0;transform:translateY(8px)}}
+@keyframes md-fade-in{from{opacity:0}}
+@keyframes md-sheet-in{from{transform:translateY(100%)}}
+
+/* ---------- 焦点环：键盘走到哪，哪里一圈 ---------- */
+.btn:focus-visible,.btn.file:focus-within,.stepper button:focus-visible,.icon-btn:focus-visible,.ai-icon:focus-visible,.figure-row .icon:focus-visible,button.chip:focus-visible,
+input[type="checkbox"]:focus-visible,.swatch:focus-visible,summary:focus-visible,.fold:focus-visible{outline:var(--md-focus);outline-offset:2px}
+.seg label:focus-within{outline:var(--md-focus);outline-offset:-3px}
+.checks .check input:focus-visible{outline-offset:1px}
+
+/* ---------- 状态层 ----------
+   鼠标移上去的变化都写在 (hover:hover) 里：触屏上点过以后那个样子会粘着不走，看着像选中了 */
+@media (hover:hover){
+  .btn:hover:not(:disabled),.seg:not(.off) label:not(.off):hover,.stepper button:hover:not(:disabled),button.chip:hover,
+  .icon-btn:hover,.ai-icon:hover:not(:disabled),.figure-row .icon:hover:not(:disabled){background-image:linear-gradient(rgba(var(--st),.08),rgba(var(--st),.08))}
+  /* 多选的小标签：底是铺在后面的勾选框，状态层叠在它上面 */
+  .checks .check:hover input{box-shadow:inset 0 0 0 99px rgba(var(--st),.08)}
+  input[type="checkbox"]:hover:not(:disabled):not(:checked){border-color:var(--md-on-surface)}
+}
+.btn:active:not(:disabled),.seg:not(.off) label:not(.off):active,.stepper button:active:not(:disabled),button.chip:active,
+.icon-btn:active,.ai-icon:active:not(:disabled),.figure-row .icon:active:not(:disabled){background-image:linear-gradient(rgba(var(--st),.12),rgba(var(--st),.12))}
+/* 选中的那一格：悬停、按下的那层半透明盖在药丸上，不盖整格 */
+.seg:not(.off) label.on:not(.off):hover,.seg:not(.off) label.on:not(.off):active{background-image:none}
+@media (hover:hover){.seg:not(.off) label.on:hover::before{background-image:linear-gradient(rgba(var(--st),.08),rgba(var(--st),.08))}}
+.seg:not(.off) label.on:active::before{background-image:linear-gradient(rgba(var(--st),.12),rgba(var(--st),.12))}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}

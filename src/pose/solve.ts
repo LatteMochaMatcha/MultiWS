@@ -418,7 +418,7 @@ function dragAimRaw(
  * 有哪条腿伸直了也够不着地面（跳起来、踮着脚的姿势），整个人先往下落到每条都够得着、膝盖还留一点弯。
  * 上半身不动。floor：地面多高（米）；脚踝离地多高照静止姿势（静止时站在 y = 0 上）。没有腿的原样返回
  */
-function plantFeetRaw(solver: Solver, start: PoseState, floor = 0): PoseState {
+function plantFeetRaw(solver: Solver, start: PoseState, floor: number | ((ankle: V3) => number) = 0): PoseState {
   const { rig, limbs } = solver;
   // 没有腿、靠手撑在地上的（连体，静止时手就在地上）：踩的是手
   const standing = limbs.filter((limb) => limb.kind === 'leg');
@@ -434,7 +434,8 @@ function plantFeetRaw(solver: Solver, start: PoseState, floor = 0): PoseState {
     const a: V3 = [way[0], 0, way[2]];
     const b: V3 = [now[0], 0, now[2]];
     const rot: Quat = len(a) > 1e-6 && len(b) > 1e-6 && dot(norm(a), norm(b)) > -0.999 ? quatBetween(norm(a), norm(b)) : [0, 0, 0, 1];
-    return { limb, pos: [at[0], floor + Math.max(0, rig.head[limb.end][1]), at[2]] as V3, rot };
+    const level = typeof floor === 'number' ? floor : floor(at);
+    return { limb, pos: [at[0], level + Math.max(0, rig.head[limb.end][1]), at[2]] as V3, rot };
   });
   // 够不着地面的：整个人往下落，落到最够不着的那条也够得着、膝盖还弯着 PLANT_BEND
   let drop = 0;
@@ -525,6 +526,7 @@ const regionsOf = (solver: Solver) => (solver.boneRegions ??= solver.rig.names.m
 
 /** 这根骨骼所在的部位锁了没有 */
 export const lockedBone = (solver: Solver, bone: number): boolean => {
+  if (solver.lockedBones?.has(bone)) return true;
   const region = solver.locked?.size ? regionsOf(solver)[bone] : null;
   return region !== null && Boolean(solver.locked?.has(region));
 };
@@ -535,10 +537,10 @@ export const lockedBone = (solver: Solver, bone: number): boolean => {
  */
 export function keepLocked(solver: Solver, start: PoseState, state: PoseState): PoseState {
   const locked = solver.locked;
-  if (!locked?.size) return state;
-  const out: PoseState = { local: state.local.slice(), root: locked.has('torso') ? [start.root[0], start.root[1], start.root[2]] : state.root };
+  if (!locked?.size && !solver.lockedBones?.size) return state;
+  const out: PoseState = { local: state.local.slice(), root: locked?.has('torso') ? [start.root[0], start.root[1], start.root[2]] : state.root };
   regionsOf(solver).forEach((region, j) => {
-    if (region && locked.has(region)) out.local[j] = start.local[j];
+    if ((region && locked?.has(region)) || solver.lockedBones?.has(j)) out.local[j] = start.local[j];
   });
   return out;
 }

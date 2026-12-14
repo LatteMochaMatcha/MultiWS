@@ -11,11 +11,12 @@
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from '@earendil-works/pi-agent-core';
 import type { Api, Model, Models } from '@earendil-works/pi-ai';
 import { type Lang, t } from '../i18n';
-import { STALE_MS, fetchListing, loadListing, mergeModels, saveListing } from './catalog';
+import { STALE_MS, type WorkshopModel, fetchListing, listingKey, loadListing, mergeModels, saveListing } from './catalog';
 import { type Mark, describeMarks } from './marks';
 import { systemPrompt } from './prompt';
 import { CUSTOM_ID, customModel, customProvider, providerOf } from './providers';
-import { type AiSettings, loadKey, loadSettings } from './settings';
+import { type AiSettings, loadKey, loadSettings, preferredThinking } from './settings';
+import { thinkingPlan } from './thinking';
 import { type Conversation, newConversation } from './store';
 import { sceneTools } from './sceneTools';
 import { bodyTools } from './tools';
@@ -87,7 +88,8 @@ export interface Resolved {
 export interface Lineup {
   models: Models;
   /** 能选的模型（地址还没改成转发的） */
-  list: Model<Api>[];
+  list: WorkshopModel[];
+  refreshed?: boolean;
   /** 列表是什么时候从服务商那里问来的；null 是只有 pi 预设 */
   listedAt: number | null;
   /** 这次去问的时候出的错（列表照旧用存着的或 pi 预设） */
@@ -122,7 +124,9 @@ export async function lineup(s: AiSettings, fetch: 'never' | 'stale' | 'always' 
   const key = loadKey(choice.id);
   // 自定义的不要钥匙（本机 Ollama）：pi 不肯在没钥匙时发请求，给个占位的，服务器那边不看
   const apiKey = key || (custom ? 'none' : '');
-  let cached = loadListing(choice.id, key);
+  const cacheId = listingKey(choice.id, s.customBaseUrl);
+  let cached = loadListing(cacheId, key);
+  let refreshed = false;
   let listError: string | undefined;
   // OpenRouter 的列表不要钥匙也能问
   const canAsk = Boolean(key) || custom || choice.id === 'openrouter';
@@ -130,23 +134,29 @@ export async function lineup(s: AiSettings, fetch: 'never' | 'stale' | 'always' 
   if (due && canAsk) {
     try {
       const found = await fetchListing(template, choice.id, key, route);
-      saveListing(choice.id, key, found);
-      cached = loadListing(choice.id, key) ?? { at: Date.now(), keyTail: '', models: found };
+      saveListing(cacheId, key, found);
+      cached = loadListing(cacheId, key);
+      refreshed = true;
     } catch (err) {
       listError = err instanceof Error ? err.message : String(err);
     }
   }
-  return { models, list: mergeModels(catalog, cached?.models ?? null, template), listedAt: cached?.at ?? null, listError, apiKey, route };
+  return { models, list: mergeModels(catalog, cached?.models ?? null, template), refreshed, listedAt: cached?.at ?? null, listError, apiKey, route };
 }
 
 /** 设置里选的是哪个模型：选过的、这家默认的、列表第一个；都不在列表里就照这家的写法拼一个（新出的型号也能用） */
-export function pickModel(s: AiSettings, l: Lineup): Model<Api> | undefined {
+export function pickModel(s: AiSettings, l: Lineup): WorkshopModel | undefined {
   const choice = providerOf(s.provider);
-  const want = choice.id === CUSTOM_ID ? s.customModel.trim() : s.model;
+  const want = choice.id === CUSTOM_ID ? s.customModel.trim() : choice.id === 'google' ? s.model.replace(/^models\//, '') : s.model;
   const found = (want && l.list.find((m) => m.id === want)) || (!want && choice.model && l.list.find((m) => m.id === choice.model)) || (!want ? l.list[0] : undefined);
   if (found) return found;
-  const like = l.list[0];
-  if (want && like) return { ...like, id: want, name: want };
+  // 刷新列表后仍可能手填一个 pi 认识的型号。不能套列表第一项的思考能力。
+  if (want) {
+    const known = l.models.getModel(choice.id, want);
+    if (known) return known;
+    const template = (choice.model && l.models.getModel(choice.id, choice.model)) || l.models.getModels(choice.id)[0];
+    if (template) return mergeModels([], [{ id: want }], template)[0];
+  }
   return undefined;
 }
 
@@ -201,6 +211,7 @@ export class AiSession {
   /** agent 是照哪段对话建的 */
   private agentFor = '';
   private resolved: Resolved | null = null;
+  private loading: Promise<Resolved> | null = null;
   private runKey = '';
   private turnsThisRun = 0;
   private hitLimit = false;
@@ -259,10 +270,27 @@ export class AiSession {
     return new Set(this.conversation.starts);
   }
 
+  /** 顶栏与发送共用同一次载入。载入中途换过设置，迟到的旧结果和报错都丢掉。 */
+  private async currentModel(): Promise<Resolved> {
+    while (!this.resolved) {
+      this.loading ??= (this.opts.resolve ?? resolveFromSettings)(loadSettings());
+      const pending = this.loading;
+      try {
+        const result = await pending;
+        if (pending === this.loading) this.resolved = result;
+      } catch (err) {
+        if (pending !== this.loading) continue;
+        this.loading = null;
+        throw err;
+      }
+    }
+    return this.resolved;
+  }
+
   /** 打开窗口时先把模型载进来（不联网），好显示上下文多长、多少钱 */
   async prepare(): Promise<string | null> {
     try {
-      if (!this.resolved) this.resolved = await (this.opts.resolve ?? resolveFromSettings)(loadSettings());
+      await this.currentModel();
       return null;
     } catch (err) {
       return err instanceof SetupError ? err.message : humanError(err instanceof Error ? err.message : String(err), this.route);
@@ -271,6 +299,7 @@ export class AiSession {
 
   /** 设置改了：下一次发话时重新载入服务商、模型（对话接着用） */
   settingsChanged() {
+    this.loading = null;
     this.resolved = null;
     if (this.agent && !this.busy) this.agent = null;
   }
@@ -334,28 +363,32 @@ export class AiSession {
   }
 
   private async ensure(): Promise<Agent> {
+    const { models, model, apiKey } = await this.currentModel();
     const settings = loadSettings();
-    if (!this.resolved) this.resolved = await (this.opts.resolve ?? resolveFromSettings)(settings);
-    const { models, model, apiKey } = this.resolved;
-    const thinkingLevel = model.reasoning ? settings.thinking : 'off';
-    if (this.agent && this.agentFor === this.conversation.id) {
-      this.agent.state.model = model;
+    if (!apiKey && providerOf(settings.provider).id !== CUSTOM_ID) throw new SetupError(t('还没填钥匙。在设置里填上这家的钥匙。'));
+    const { level: thinkingLevel, onPayload } = thinkingPlan(model, preferredThinking(settings, model.id));
+    if (this.agent && this.agentFor === this.conversation.id && this.agent.state.model === model) {
       this.agent.state.thinkingLevel = thinkingLevel;
+      this.agent.onPayload = onPayload;
       return this.agent;
     }
     const adult = this.conversation.adult;
     const tools: AgentTool[] = [...bodyTools({ api: this.opts.api, undoKey: () => this.runKey }, adult), ...sceneTools(this.opts.api.scene)];
     this.agentFor = this.conversation.id;
     this.agent = new Agent({
-      // 接着以前的对话：消息原样交回（开头那条系统消息就是当时的系统提示）
-      initialState: { systemPrompt: systemPrompt(this.conversation.lang, adult), model, thinkingLevel, tools, messages: plain(this.conversation.messages) as AgentMessage[] },
+      // pi 看到旧的 system 消息会跳过当前提示和工具声明。只恢复用户、助手和工具的历史。
+      initialState: {
+        systemPrompt: systemPrompt(this.conversation.lang, adult, Boolean(this.opts.api.scene)), model, thinkingLevel, tools,
+        messages: plain(this.conversation.messages.filter((m) => m.role !== 'system')) as AgentMessage[],
+      },
+      onPayload,
       streamFn: models.streamSimple.bind(models),
-      getApiKey: () => this.resolved?.apiKey ?? apiKey,
+      getApiKey: () => apiKey,
       // 改设定的工具一个个来（后一个要看前一个改完的样子）
       toolExecution: 'sequential',
       // 对话太长时省掉最早的几轮：上下文多长看模型的元数据（服务商说的，或 pi 预设）
       transformContext: async (messages) => {
-        const r = trimContext(messages, this.resolved?.model.contextWindow ?? 128_000);
+        const r = trimContext(messages, model.contextWindow);
         if (r.trimmed) this.trimmedThisRun = true;
         return r.messages;
       },
@@ -421,7 +454,6 @@ export class AiSession {
     let agent: Agent;
     try {
       agent = await this.ensure();
-      if (!this.resolved?.apiKey && providerOf(loadSettings().provider).id !== CUSTOM_ID) throw new SetupError(t('还没填钥匙。在设置里填上这家的钥匙。'));
     } catch (err) {
       const why = err instanceof SetupError ? err.message : humanError(err instanceof Error ? err.message : String(err), this.route);
       this.running = false;
@@ -430,6 +462,8 @@ export class AiSession {
     }
     const at = Date.now();
     const before = api.mark();
+    const { provider } = loadSettings();
+    const model = agent.state.model;
     const from = agent.state.messages.length;
     this.conversation = { ...this.conversation, starts: [...this.conversation.starts, at] };
     /** 这一轮是哪段对话的：跑到一半换了对话的话，结果还存回这一段，不写进新换的那段里 */
@@ -443,7 +477,7 @@ export class AiSession {
     this.emit({ type: 'busy', busy: true });
     api.hold(this.runKey);
     try {
-      const vision = Boolean(this.resolved?.model.input.includes('image'));
+      const vision = model.input.includes('image');
       await agent.prompt({ role: 'user', content: content(vision), timestamp: at });
     } catch (err) {
       // pi 一般把错写进消息里；真抛出来的（极少）记成这一轮的错
@@ -453,7 +487,6 @@ export class AiSession {
     }
     const messages = plain(agent.state.messages) as AgentMessage[];
     const spentNow = usageOf(messages.slice(from));
-    const s = loadSettings();
     const here = this.conversation.id === mine.id;
     const was = here ? this.conversation : mine;
     const done: Conversation = {
@@ -461,8 +494,8 @@ export class AiSession {
       messages,
       title: was.title || titleOf(messages),
       updated: Date.now(),
-      provider: s.provider,
-      model: this.resolved?.model.id ?? s.model,
+      provider,
+      model: model.id,
       spent: {
         input: was.spent.input + spentNow.input,
         output: was.spent.output + spentNow.output,

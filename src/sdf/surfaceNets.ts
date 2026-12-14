@@ -9,6 +9,7 @@
  * 求值最费时，各小块之间互不相干：可以先在别处（别的线程）把一部分小块算好，经 BlockMemo 交给 meshField 照抄。
  */
 import { type CompiledField, OBB, evalPrims } from './field';
+import { brushBlocks } from './sculpt';
 
 /** 每个小块每条边有几个格子 */
 const B = 8;
@@ -187,6 +188,7 @@ export interface BlockMemo {
 
 /** 场分成的小块（第 1 步的结果） */
 export interface BlockPlan {
+  brushed?: Uint8Array;
   /** 体素边长 */
   h: number;
   /** 第一个格点的位置 */
@@ -207,8 +209,10 @@ export interface BlockPlan {
 export function planBlocks(field: CompiledField, voxel: number): BlockPlan {
   const h = voxel;
   // 一个基本体能影响到的范围：圆角半径再加两个体素
+  // 笔刷能挪动表面，平滑还会查询邻点。按整格扩边，保持原采样格点对齐。
+  const extra = field.brush ? Math.ceil(0.072 / h) * h : 0;
   const reach = field.kMax + 2 * h;
-  const pad = reach + h;
+  const pad = reach + h + extra;
   const ox = field.min[0] - pad;
   const oy = field.min[1] - pad;
   const oz = field.min[2] - pad;
@@ -217,6 +221,7 @@ export function planBlocks(field: CompiledField, voxel: number): BlockPlan {
   const bz = Math.max(1, Math.ceil((field.max[2] + pad - oz) / (h * B)));
   const blockCount = bx * by * bz;
   const blockSize = h * B;
+  const brushed = field.brush && brushBlocks(field.brush, ox, oy, oz, bx, by, bz, blockSize);
   const lists: (number[] | undefined)[] = new Array(blockCount);
   const clampIndex = (v: number, n: number) => (v < 0 ? 0 : v >= n ? n - 1 : v);
   for (let p = 0; p < field.count; p++) {
@@ -224,7 +229,7 @@ export function planBlocks(field: CompiledField, voxel: number): BlockPlan {
     // 自己带圆角的基本体（圆滑加上去的、挖掉的）影响得更远：它先把周围的值拉低一点，
     // 后面的基本体再跟这个值圆滑过渡。少算了它，相邻两个小块在共用的格点上会算出不一样的值，
     // 正好一正一负的话，接缝上就会漏面。
-    const r = reach + field.primK[p];
+    const r = reach + field.primK[p] + extra;
     const i0 = clampIndex(Math.floor((field.box[o] - r - ox) / blockSize), bx);
     const j0 = clampIndex(Math.floor((field.box[o + 1] - r - oy) / blockSize), by);
     const k0 = clampIndex(Math.floor((field.box[o + 2] - r - oz) / blockSize), bz);
@@ -237,43 +242,86 @@ export function planBlocks(field: CompiledField, voxel: number): BlockPlan {
     for (let k = k0; k <= k1; k++) {
       for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
+          const b = i + bx * (j + by * k);
+          const gap = brushed && !brushed[b] ? r - extra : r;
+          if (gap < r && (ox + (i + 1) * blockSize < field.box[o] - gap || ox + i * blockSize > field.box[o + 3] + gap ||
+            oy + (j + 1) * blockSize < field.box[o + 1] - gap || oy + j * blockSize > field.box[o + 4] + gap ||
+            oz + (k + 1) * blockSize < field.box[o + 2] - gap || oz + k * blockSize > field.box[o + 5] + gap)) continue;
           if (from < to) {
             const cx = ox + (i + 0.5) * blockSize;
             const cy = oy + (j + 0.5) * blockSize;
             const cz = oz + (k + 0.5) * blockSize;
             let near = false;
-            for (let q = from; q < to && !near; q++) near = !apart(field.obb, q * OBB, cx, cy, cz, blockSize / 2, r);
+            for (let q = from; q < to && !near; q++) near = !apart(field.obb, q * OBB, cx, cy, cz, blockSize / 2, gap);
             if (!near) continue;
           }
-          const b = i + bx * (j + by * k);
           (lists[b] ??= []).push(p);
         }
       }
     }
   }
-  return { h, ox, oy, oz, bx, by, bz, lists, key: `${ox},${oy},${oz},${bx},${by},${bz},${h},${field.count}` };
+  return { h, ox, oy, oz, bx, by, bz, lists, brushed, key: `${ox},${oy},${oz},${bx},${by},${bz},${h},${field.count}` };
+}
+
+// 同一批小块通常沿 X 一行一行地算。保留左边一块、上一行各块朝这边的那一面。
+// 只在块号相邻且基本体列表完全一致时复用；分批、跳块、乱序都可以直接重算。
+function sharedFaces(bx: number) {
+  return {
+    left: -1,
+    below: new Int32Array(bx).fill(-1),
+    x: new Float64Array(L2),
+    y: new Float64Array(bx * L2),
+  };
+}
+
+function sameList(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 /** 第 b 个小块的 L³ 个格点上的值（x 变得最快，然后 y、z）写进 out；返回有几个在里面（值小于 0） */
-export function evaluateBlock(field: CompiledField, plan: BlockPlan, b: number, out: Float32Array): number {
+export function evaluateBlock(field: CompiledField, plan: BlockPlan, b: number, out: Float32Array, faces?: ReturnType<typeof sharedFaces>): number {
   const { h, ox, oy, oz, bx, by } = plan;
   const list = plan.lists[b]!;
   const bi = b % bx;
   const bj = Math.floor(b / bx) % by;
   const bk = Math.floor(b / (bx * by));
   const n = list.length;
+  const left = faces && bi > 0 && faces.left === b - 1 && sameList(list, plan.lists[b - 1]!) ? faces.x : undefined;
+  const below = faces && bj > 0 && faces.below[bi] === b - bx && sameList(list, plan.lists[b - bx]!) ? faces.y : undefined;
   let inside = 0;
   let c = 0;
   for (let k = 0; k < L; k++) {
     const z = oz + (bk * B + k) * h;
-    for (let j = 0; j < L; j++) {
-      const y = oy + (bj * B + j) * h;
+    const row = bi * L2 + k * L;
+    if (below) {
       for (let i = 0; i < L; i++) {
-        const d = evalPrims(field, list, n, ox + (bi * B + i) * h, y, z);
+        const d = below[row + i];
         out[c++] = d;
         if (d < 0) inside++;
       }
+      faces!.x[k * L] = below[row + B];
     }
+    for (let j = below ? 1 : 0; j < L; j++) {
+      const y = oy + (bj * B + j) * h;
+      const edge = k * L + j;
+      let d = left ? left[edge] : evalPrims(field, list, n, ox + bi * B * h, y, z);
+      out[c++] = d;
+      if (d < 0) inside++;
+      if (faces && j === B) faces.y[row] = d;
+      for (let i = 1; i < L; i++) {
+        d = evalPrims(field, list, n, ox + (bi * B + i) * h, y, z);
+        out[c++] = d;
+        if (d < 0) inside++;
+        if (faces && j === B) faces.y[row + i] = d;
+      }
+      if (faces) faces.x[edge] = d;
+    }
+  }
+  if (faces) {
+    faces.left = b;
+    faces.below[bi] = b;
   }
   return inside;
 }
@@ -296,11 +344,12 @@ export interface BlockValues {
 
 /** 第 2 步：在这几个小块（都要是附近有基本体的）的格点上求值 */
 export function evaluateBlocks(field: CompiledField, plan: BlockPlan, blocks: ArrayLike<number>): BlockValues {
+  const faces = sharedFaces(plan.bx);
   const kinds = new Uint8Array(blocks.length);
   const kept: Float32Array[] = [];
   let v = new Float32Array(L3);
   for (let i = 0; i < blocks.length; i++) {
-    const inside = evaluateBlock(field, plan, blocks[i], v);
+    const inside = evaluateBlock(field, plan, blocks[i], v, faces);
     if (inside === L3) kinds[i] = INSIDE;
     else if (inside === 0) kinds[i] = OUTSIDE;
     else {
@@ -365,6 +414,7 @@ export function meshField(field: CompiledField, voxel: number, memo?: BlockMemo)
   const reuse = memo?.saved?.key === key ? memo.saved : undefined;
   const changed = reuse ? changedBlocks(field, ox, oy, oz, bx, by, bz, h * B) : undefined;
   let scratch = new Float32Array(L3);
+  const faces = sharedFaces(bx);
   for (let b = 0; b < blockCount; b++) {
     if (!lists[b]) continue;
     if (reuse?.done[b] && !changed![b]) {
@@ -373,7 +423,7 @@ export function meshField(field: CompiledField, voxel: number, memo?: BlockMemo)
       continue;
     }
     evaluated++;
-    insideCount = evaluateBlock(field, plan, b, scratch);
+    insideCount = evaluateBlock(field, plan, b, scratch, faces);
     if (insideCount === L3) solid[b] = 1;
     else if (insideCount > 0) {
       values[b] = scratch;

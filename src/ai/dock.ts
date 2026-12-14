@@ -17,6 +17,8 @@ import { type Mark, drawMarks, summarizeMark } from './marks';
 import { PHONE_QUERY } from '../view/phone';
 import { AiSession, MAX_TURNS, humanError } from './session';
 import { mountSettings } from './settingsView';
+import { loadSettings, preferredThinking } from './settings';
+import { thinkingLabel, thinkingPlan } from './thinking';
 import { type Conversation, currentId, deleteConversation, getConversation, listConversations, putConversation, setCurrentId } from './store';
 import { type Step, type Turn, turnsOf } from './turns';
 import type { WorkshopApi } from './workshop';
@@ -194,6 +196,10 @@ export function mountDock(root: HTMLElement, api: WorkshopApi, hooks: { toggled:
     if (setupProblem) parts.push(setupProblem);
     else if (m) {
       parts.push(m.id);
+      if (m.reasoning) {
+        const { level, levels } = thinkingPlan(m, preferredThinking(loadSettings(), m.id));
+        parts.push(t('思考深度') + ' · ' + thinkingLabel(level, levels));
+      }
       parts.push(t('上下文 {used} / {max}', { used: kTokens(session.contextTokens()), max: kTokens(m.contextWindow) }));
     }
     const s = c.spent;
@@ -300,7 +306,8 @@ export function mountDock(root: HTMLElement, api: WorkshopApi, hooks: { toggled:
       if (u.input || u.output) {
         const cache = u.cacheRead ? t('（缓存 {n}）', { n: kTokens(u.cacheRead) }) : '';
         const cost = u.cost > 0 ? ` · $${dollars(u.cost)}` : '';
-        foot.append(el('span', 'ai-usage', t('{model} · 输入 {input}{cache} · 输出 {output}{cost}', { model: turn.model ?? '', input: kTokens(u.input), cache, output: kTokens(u.output), cost })));
+        const output = kTokens(u.output) + (turn.reasoningTokens ? t('（含思考 {n}）', { n: turn.reasoningTokens }) : '');
+        foot.append(el('span', 'ai-usage', t('{model} · 输入 {input}{cache} · 输出 {output}{cost}', { model: turn.model ?? '', input: kTokens(u.input), cache, output, cost })));
       }
       const actions = el('span', 'ai-actions');
       const reply = turn.steps.filter((s) => s.kind === 'text').map((s) => (s as { text: string }).text).join('\n\n');

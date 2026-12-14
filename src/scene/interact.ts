@@ -307,6 +307,7 @@ export const PAIR_PRESETS: readonly PairPreset[] = [
 
 /** 双人动作里一个人的东西：静止骨架、在场景里站在哪、底子姿势（null 是不摆，自然垂手） */
 export interface PairSide {
+  tilt?: Solver['rig']['tilt'];
   bones: readonly RigBone[];
   place: Place;
   base: Posing | null;
@@ -381,7 +382,7 @@ interface PairKit {
 }
 
 function pairKit(preset: PairPreset, A: PairSide, B: PairSide): PairKit {
-  const solvers: Record<Who, Solver> = { A: makeSolver(A.bones), B: makeSolver(B.bones) };
+  const solvers: Record<Who, Solver> = { A: makeSolver(A.bones, A.tilt), B: makeSolver(B.bones, B.tilt) };
   // 底子姿势只写了第一对手臂：照界面上套现成姿势那样，让多出来的几对也跟着摆（见 pose/fit.ts）
   const fitted = (who: Who, posing: Posing | null | undefined): Posing | null => (posing ? followArms(solvers[who], fitArms(solvers[who], posing)).posing : null);
   const base = { A: fitted('A', A.base), B: fitted('B', B.base) };

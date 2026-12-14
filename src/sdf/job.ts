@@ -11,12 +11,15 @@ import { stageSkinned } from './bindPose';
 import { type Staged, stageParts } from './fuse';
 import { type VertexLabels, labelVertices } from './labels';
 import { type BindMesh, provideBind, stagePosed } from './posedFuse';
-import type { FusedMesh } from './surfaceNets';
+import type { BlockCache } from './incremental';
+import { type FusedMesh, blocksToEvaluate, evaluateBlocks, planBlocks } from './surfaceNets';
 
 export interface FuseJob {
   parts: Part[];
   voxel: number;
   blend: number;
+  /** 造型和姿势预览各自复用，导出和后台场景网格不占用跨次缓存。 */
+  incremental?: boolean;
   /** 顺便算出每个顶点的蒙皮权重（摆姿势、导出带骨骼的模型时用） */
   skin?: boolean;
   /** 摆好的姿势（每根骨骼的蒙皮矩阵）：融合出摆好以后的样子。这时不算权重 */
@@ -56,6 +59,11 @@ export function stageJob(job: FuseJob): Staged<FuseResult> {
   };
 }
 
-export function runJob(job: FuseJob): FuseResult {
-  return stageJob(job).finish();
+export function runJob(job: FuseJob, cache?: BlockCache): FuseResult {
+  const staged = stageJob(job);
+  if (!cache || !staged.field.blockInputs) return staged.finish();
+  const plan = planBlocks(staged.field, staged.voxel);
+  const reuse = cache.prepare(staged.field, plan, blocksToEvaluate(plan));
+  if (!reuse) return staged.finish();
+  return staged.finish(reuse.finish([evaluateBlocks(staged.field, plan, reuse.missing)]));
 }

@@ -10,6 +10,7 @@ import { installGenital } from '../anime/genital';
 import { type HairShape, installHairShape } from '../hair/shapes';
 import type { SkinWeights } from '../rig/skin';
 import { onPhone } from './grids';
+import { BlockCache } from './incremental';
 import { type FuseJob, runJob } from './job';
 import type { VertexLabels } from './labels';
 import { type ChunkReply, type HelperLink, fuseSpread } from './parallel';
@@ -68,6 +69,7 @@ const scope = self as unknown as DedicatedWorkerGlobalScope;
 
 let helpers: HelperLink[] = [];
 let spread = true;
+let cache = new BlockCache();
 /** 正在算的任务；它作废了没有 */
 let current = -1;
 let dropped = false;
@@ -95,6 +97,7 @@ function link(port: MessagePort): HelperLink {
 
 scope.onmessage = (event: MessageEvent<MeshRequest | ShapesMessage | HairMessage | GenitalMessage | ChuTorsoMessage | HelpersMessage | CancelMessage | SpreadMessage | PhoneMessage>) => {
   const data = event.data;
+  if ('shapes' in data || 'hair' in data || 'genital' in data || 'chuTorso' in data) cache.clear();
   if ('shapes' in data) installAnimeBody(data.shapes);
   else if ('hair' in data) installHairShape(data.hair, data.data);
   else if ('genital' in data) installGenital(data.genital);
@@ -102,7 +105,10 @@ scope.onmessage = (event: MessageEvent<MeshRequest | ShapesMessage | HairMessage
   else if ('helpers' in data) helpers = data.helpers.map(link);
   else if ('cancel' in data) dropped ||= data.cancel === current;
   else if ('spread' in data) spread = data.spread;
-  else if ('phone' in data) onPhone();
+  else if ('phone' in data) {
+    onPhone();
+    cache = new BlockCache(4 * 1024 * 1024);
+  }
   else void serve(data);
 };
 
@@ -112,7 +118,8 @@ async function serve(request: MeshRequest) {
   dropped = false;
   const t0 = performance.now();
   try {
-    const made = spread ? await fuseSpread(id, request, helpers, { cancelled: () => dropped, pause }) : runJob(request);
+    const reuse = request.incremental ? cache : undefined;
+    const made = spread ? await fuseSpread(id, request, helpers, { cancelled: () => dropped, pause, cache: reuse }) : runJob(request, reuse);
     if (!made) {
       const reply: MeshReply = { id, ok: false, error: '作废了', cancelled: true };
       scope.postMessage(reply);

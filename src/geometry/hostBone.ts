@@ -20,7 +20,7 @@ export function hostBoneAt(
   const byName = new Map(parts.map((p) => [p.name, p]));
   const at = add(start.pos, mul(rotate(start.quat, pos), start.scale));
   // 最多往上数这么多层：万一父子关系绕成了圈也停得下来
-  for (let up = byName.get(parent), guard = 0; up && guard < 32; up = up.parent === undefined ? undefined : byName.get(up.parent), guard++) {
+  for (let up = byName.get(parent), guard = 0; up && guard < byName.size; up = up.parent === undefined ? undefined : byName.get(up.parent), guard++) {
     const xf = xfs.get(up.name);
     const bones = (up.bones ?? []).filter((b) => !skip?.(b.name));
     if (!xf || !bones.length) continue;

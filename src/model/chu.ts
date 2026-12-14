@@ -23,7 +23,7 @@ export const CHU = {
   /** 前排、后排的胸腔绕腰往后靠，靠到头的中心离前后正中这么远（两排头背对背正好碰上） */
   headBack: 0.1,
   /** 两头的胸腔绕腰往中间歪，歪到头的中心离左右正中这么远（头凑成一簇）；往外转多少度 */
-  headApart: 0.15,
+  headApart: 0.17,
   yaw: 40,
   /** 中间一排两头的光胸腔：后背朝外，往中间歪多少度 */
   midInward: 10,
@@ -68,26 +68,37 @@ interface ChuChest {
   /** 整只缝在胸腔上的（他点「接到…」吸在胸口那个接口上的）：离原胸多远（和 shift 一样跟着原胸走，躯干接长了一起上去）、朝向、大小 */
   sewn?: { offset: V3; quat: Quat; scale: number };
 }
-/**
- * 一面的 15 只胸（从上到下 6、5、4 只）：他手调好的背面那一面，原样照抄（左右不完全对称也照抄）。
- * 数都在挂着它的那个胸腔自己的坐标里，前后两面共用（见 chuBlocks）
- */
+/** 每排从外侧排到正中。隔着正中线镜像时，俯仰不变，左右偏转和侧倾反过来。 */
+function chestRow(half: ChuChest[], center?: ChuChest): ChuChest[] {
+  const mirror = ([x, y, z]: V3): V3 => [-x, y, z];
+  const other = half.slice().reverse().map(({ col, shift, position, rotation, sewn, ...rest }): ChuChest => ({
+    ...rest, col: col === 0 ? 0 : col === 1 ? -1 : 1, shift: mirror(shift),
+    ...(position && { position: mirror(position) }),
+    ...(rotation && { rotation: [rotation[0], -rotation[1], -rotation[2]] as V3 }),
+    ...(sewn && { sewn: {
+      offset: mirror(sewn.offset),
+      quat: [sewn.quat[0], -sewn.quat[1], -sewn.quat[2], sewn.quat[3]] as Quat,
+      scale: sewn.scale,
+    } }),
+  }));
+  return [...half, ...(center ? [center] : []), ...other];
+}
+
+/** 延用手调版的挂点和部件顺序。上排中间一对靠前，第二排正中落进它们之间，底排向两侧展开。 */
 export const CHU_CHESTS: readonly ChuChest[] = [
-  { row: 0, col: -1, shift: [0.059, 0.0406, -0.0521], position: [-0.0169, 0, 0.0172], rotation: [0, 36, 0], scale: [0.75, 0.75, 1] },
-  { row: 0, col: 0, shift: [0.219, 0.0443, -0.0185], position: [-0.0112, 0, 0.0237], rotation: [-3.96, 38.97, 7.09], scale: [0.75, 0.75, 1] },
-  { row: 0, col: 0, shift: [0.071, 0.0454, -0.0323], position: [0, 0, 0.0769], rotation: [0, 15.24, 0], scale: [0.75, 0.75, 1] },
-  { row: 0, col: 0, shift: [-0.071, 0.0454, -0.0321], position: [0, 0, 0.0735], rotation: [0, -15.24, 0], scale: [0.75, 0.75, 1] },
-  { row: 0, col: 0, shift: [-0.219, 0.0443, -0.0187], position: [-0.024, 0, 0.0222], rotation: [-3.96, -38.97, -7.09], scale: [0.75, 0.75, 0.85] },
-  { row: 0, col: 1, shift: [-0.0591, 0.0406, -0.0519], position: [0.0249, 0, 0.0072], rotation: [0, -36, 0], scale: [0.75, 0.75, 1] },
-  { row: 1, col: -1, shift: [0.0662, -0.1414, -0.0361], position: [-0.0431, 0, 0.0054], scale: [0.909, 0.909, 1.211], sewn: { offset: [0, -0.1278, -0.0924], quat: [0, 0.03106, 0, 0.99952], scale: 0.8263 } },
-  { row: 1, col: 0, shift: [0.2026, -0.1257, -0.0069], position: [-0.0398, 0, 0], rotation: [0, 14.93, 0], scale: [0.75, 0.75, 1] },
-  { row: 1, col: 0, shift: [0, -0.1246, -0.0203], position: [0, 0, 0.0172], scale: [0.75, 0.75, 1] },
-  { row: 1, col: 0, shift: [-0.2026, -0.1257, -0.0073], position: [0.0439, 0, 0], rotation: [0, -18.16, 0], scale: [0.75, 0.75, 1] },
-  { row: 1, col: 1, shift: [-0.0663, -0.1414, -0.036], position: [0.0388, 0, 0.0202], scale: [0.909, 0.909, 1.211], sewn: { offset: [0, -0.1278, -0.0924], quat: [0, -0.11121, 0, 0.9938], scale: 0.8258 } },
-  { row: 2, col: 0, shift: [0.2672, -0.2937, -0.021], position: [-0.0215, 0.0423, -0.0515], rotation: [12.25, 21.99, -4.45], scale: [0.75, 0.75, 1] },
-  { row: 2, col: 0, shift: [0.0882, -0.293, -0.0288], position: [0, 0.0418, 0], rotation: [8.87, 18.73, -2.87], scale: [0.75, 0.75, 0.8] },
-  { row: 2, col: 0, shift: [-0.0882, -0.293, -0.0287], position: [0, 0.0356, 0], rotation: [7.67, -18.78, 2.48], scale: [0.75, 0.75, 0.8] },
-  { row: 2, col: 0, shift: [-0.2672, -0.2937, -0.021], position: [0, 0.0372, 0], rotation: [10.93, -27.63, 4.92], scale: [0.75, 0.75, 0.75] },
+  ...chestRow([
+    { row: 0, col: -1, shift: [0.059, 0.0406, -0.0521], position: [-0.019, 0, 0.013], rotation: [0, 36, 0], scale: [0.72, 0.72, 0.95] },
+    { row: 0, col: 0, shift: [0.219, 0.0443, -0.0185], position: [0.005, 0, 0.021], rotation: [-4, 39, 7], scale: [0.73, 0.75, 0.94] },
+    { row: 0, col: 0, shift: [0.071, 0.0454, -0.0323], position: [0.014, 0, 0.085], rotation: [0, 16, 0], scale: [0.83, 0.84, 1.04] },
+  ]),
+  ...chestRow([
+    { row: 1, col: -1, shift: [0.0662, -0.1414, -0.0361], position: [-0.04, 0.006, 0.012], scale: [0.909, 0.909, 1.211], sewn: { offset: [0, -0.1278, -0.0924], quat: [0, 0.07, 0, 0.99755], scale: 0.826 } },
+    { row: 1, col: 0, shift: [0.2026, -0.1257, -0.0069], position: [-0.034, 0, 0], rotation: [0, 17, 0], scale: [0.75, 0.75, 1] },
+  ], { row: 1, col: 0, shift: [0, -0.1246, -0.0203], position: [0, -0.006, 0.046], scale: [0.8, 0.76, 1] }),
+  ...chestRow([
+    { row: 2, col: 0, shift: [0.2672, -0.2937, -0.021], position: [0, 0.044, -0.021], rotation: [11, 25, -4.5], scale: [0.77, 0.74, 0.87] },
+    { row: 2, col: 0, shift: [0.0882, -0.293, -0.0288], position: [0, 0.032, 0.008], rotation: [8, 18, -2.7], scale: [0.78, 0.75, 0.83] },
+  ]),
 ];
 /** 一面的胸从上到下每排几只 */
 export const CHEST_ROWS = [0, 1, 2].map((r) => CHU_CHESTS.filter((e) => e.row === r).length);
@@ -300,7 +311,7 @@ export function chuBlocks(given: BodySpec, ribX = CHU.ribX): BodySpec {
   }
   /*
    * 胸：每个带头的胸腔正中那只原胸型不要了，照它整只复制。前后两面各 15 只（从上到下 6、5、4 只），
-   * 位置、朝向、大小是他在工坊里手调好的背面那一面（CHU_CHESTS，量在挂着它的那个胸腔自己的坐标里）；
+   * 位置、朝向、大小照手调版的挂点左右对称排布（CHU_CHESTS，量在挂着它的那个胸腔自己的坐标里）；
    * 后排是前排整个绕竖轴转了半圈，所以前面照同一份数摆在对面那一列的胸腔上，两面一样。
    * 胸跟着胸口走：躯干在小腹那一段接长（「躯干长短」，见 chuSpec）以后整片胸一起上去，不压在屁股上
    */

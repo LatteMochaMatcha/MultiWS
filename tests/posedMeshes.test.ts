@@ -61,6 +61,53 @@ const positions = (s: SkinSource) => s.geometry.getAttribute('position').array a
 const normals = (s: SkinSource) => s.geometry.getAttribute('normal').array as Float32Array;
 
 describe('摆姿势时只重算动了的顶点', () => {
+  it('显卡拖动只更新骨骼，松手重算和一直用 CPU 逐点相同，离开姿势和释放网格都恢复材质', () => {
+    const live = source('dual'), check = source('dual');
+    live.unit = check.unit = 1.3;
+    const material = new THREE.MeshStandardMaterial();
+    const mesh = live.preview = new THREE.Mesh(live.geometry, material);
+    const posed = new PosedMeshes([live]);
+    const before = pose(1), moved = pose(2, [0, 2], before), final = pose(3, [1], moved);
+    posed.apply(before);
+    const saved = positions(live).slice();
+    posed.apply(moved, true, true);
+    expect(mesh.material).not.toBe(material);
+    expect(mesh.customDepthMaterial).toBeInstanceOf(THREE.MeshDepthMaterial);
+    expect(mesh.frustumCulled).toBe(false);
+    posed.apply(final, true, true);
+    expect(positions(live)).toEqual(saved);
+    posed.apply(final, false, true);
+    new PosedMeshes([check]).apply(final);
+    expect(positions(live)).toEqual(positions(check));
+    expect(normals(live)).toEqual(normals(check));
+    expect(mesh.material).toBe(material);
+    expect(mesh.customDepthMaterial).toBeUndefined();
+    expect(mesh.frustumCulled).toBe(true);
+    posed.apply(moved, true, true);
+    posed.restore();
+    expect(mesh.material).toBe(material);
+    posed.apply(moved, true, true);
+    mesh.geometry.dispose();
+    expect(mesh.material).toBe(material);
+    material.dispose();
+  });
+
+  it('关闭显卡开关或有表情编辑时，仍逐点更新网格', () => {
+    const live = source('dual');
+    const material = new THREE.MeshStandardMaterial();
+    live.preview = new THREE.Mesh(live.geometry, material);
+    const posed = new PosedMeshes([live]);
+    posed.apply(pose(4), true);
+    expect(live.preview.material).toBe(material);
+    const saved = positions(live).slice();
+    posed.edit = () => {};
+    posed.apply(pose(5), true, true);
+    expect(live.preview.material).toBe(material);
+    expect(positions(live)).not.toEqual(saved);
+    live.geometry.dispose();
+    material.dispose();
+  });
+
   for (const blend of ['dual', 'linear'] as const) {
     it(`${blend === 'dual' ? '对偶四元数' : '线性混合'}：一根一根骨骼地改，每次都和全部重算的逐值一样`, () => {
       const live = source(blend);

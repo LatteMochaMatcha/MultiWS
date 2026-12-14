@@ -17,20 +17,22 @@ const MOVE_EPS = 1e-4;
  * 有的话返回换好的姿势和被换回去的是哪几个部位（照 locked 的顺序）
  */
 export function guardPosing(solver: Solver, prev: Posing, next: Posing, locked: ReadonlySet<PoseRegion>): { posing: Posing; touched: PoseRegion[] } | null {
-  if (!locked.size) return null;
+  if (!locked.size && !solver.lockedBones?.size) return null;
   const { rig } = solver;
   const a = stateOf(solver, prev);
   const b = stateOf(solver, next);
   const regions = rig.names.map(boneRegion);
   const touched = new Set<PoseRegion>();
+  let limbChanged = false;
   regions.forEach((region, j) => {
+    if (solver.lockedBones?.has(j) && angleBetween(a.local[j], b.local[j]) > TURN_EPS) limbChanged = true;
     if (region && locked.has(region) && angleBetween(a.local[j], b.local[j]) > TURN_EPS) touched.add(region);
   });
   const torso = locked.has('torso');
   if (torso && Math.hypot(a.root[0] - b.root[0], a.root[1] - b.root[1], a.root[2] - b.root[2]) > MOVE_EPS) touched.add('torso');
-  if (!touched.size) return null;
+  if (!touched.size && !limbChanged) return null;
   // 没锁的骨骼照 next 在世界里的朝向；锁了的（blendPose 里没选中的）保持 prev 相对父骨骼的样子，跟着身子走
-  const mixed = blendPose(rig, a, b, 1, (j) => !(regions[j] && locked.has(regions[j]!)), !torso);
+  const mixed = blendPose(rig, a, b, 1, (j) => !solver.lockedBones?.has(j) && !(regions[j] && locked.has(regions[j]!)), !torso);
   return { posing: posingOf(solver, mixed, next), touched: [...locked].filter((r) => touched.has(r)) };
 }
 

@@ -26,9 +26,12 @@ import { MeshClient, Superseded } from '../sdf/meshClient';
 import type { BindMesh } from '../sdf/posedFuse';
 import type { FusedMesh, FusedMeshInfo } from '../sdf/surfaceNets';
 import { MATERIALS } from './materials';
+import { worldMarks } from '../model/sculpt';
+import { maskAt } from '../sdf/sculpt';
 import { shapeKey } from './partsModel';
 import { morphLeft, surfaceOffsets } from './morph';
 import { type SkinSource, WHITE_BLEND } from './posedMeshes';
+import { PreviewQuality } from './previewQuality';
 
 export interface FusedStats {
   triangles: number;
@@ -55,14 +58,6 @@ export interface FusedExport {
   skin?: SkinWeights;
 }
 
-/** 拖动中一张网格最好在这么久（毫秒）以内算出来：照各档格子上一张算了多久，挑够快的最细的那档 */
-const DRAG_TARGET = 110;
-/**
- * 拖动中能挑的几档格子，从细到粗（预览那档够快就直接出预览）。
- * 0.012 和 0.02 之间的不要：二次元素体的胸照格子粗细烤成格子，那中间每换一档都要在每个线程里重烤一遍。
- * 比 0.02 粗的也不要：素体快不了多少（0.025 只快两成），脸和胸却糊成一团；拖着的时候手臂本来就是整块挪着跟手的
- */
-const DRAG_VOXELS = [VOXEL.preview, VOXEL.draft];
 /** 记网格是照哪副参数算的时候，「手臂是先张开再融合的」那一种带着这个后缀 */
 const BOUND = '|bind';
 /**
@@ -72,10 +67,6 @@ const BOUND = '|bind';
 const MORPH_MS = [90, 220] as const;
 /** 新网格的顶点离原来那张最近的顶点比这还远（部件自己的单位）就不过渡，直接是新的样子 */
 const MORPH_REACH = 0.05;
-/** 停止拖动多久以后把粗网格换成预览精度 */
-const SETTLE_MS = 200;
-/** 姿势停下来多久以后照它重新融合一张 */
-const POSE_SETTLE_MS = 160;
 /**
  * 预览精度的网格到了以后再等一会儿，还没有新的改动就换一张更细的。等多久照这张预览算了多久（细的那张大约要它的两三倍），
  * 在这两个数之间：算得快的早点换上；算得慢的（胸换了样子要重烤）多等等，连着改的时候后台不白忙一张多半要扔的
@@ -120,9 +111,7 @@ export class FusedModel {
   private shape = '';
   private shownVoxel = Infinity;
   private info: FusedMeshInfo | null = null;
-  private previewMs = Infinity;
-  /** 拖动中各档粗格子上一张算了多久（毫秒） */
-  private readonly draftMs = new Map<number, number>();
+  private readonly quality = new PreviewQuality();
   /** 每发一个任务加一；屏幕上那张是第几个任务算出来的 */
   private sent = 0;
   private shownSent = 0;
@@ -188,6 +177,41 @@ export class FusedModel {
     return this.shownKey === this.wantKey;
   }
 
+  /** 雕刻只点当前静止的身体，避开眼睛和藏起来的姿势网格。 */
+  get sculptTarget() {
+    return this.body;
+  }
+
+  private maskMaterial?: THREE.Material;
+  private tinted?: THREE.BufferGeometry;
+
+  /** 遮罩颜色只用于编辑预览，不能改变共用的白模材质。 */
+  showMask(on: boolean) {
+    const geo = this.body.geometry;
+    if (!on || !this.parts.some((p) => p.sculpt?.some((m) => m.kind === 'freeze'))) {
+      if (this.tinted) {
+        this.body.material = MATERIALS.clay;
+        this.tinted = undefined;
+      }
+      return;
+    }
+    if (geo === this.tinted || !this.caughtUp) return;
+    const position = geo.getAttribute('position');
+    if (!position) return;
+    const mask = maskAt(worldMarks(this.parts, worldTransforms({ parts: this.parts, scale: 1 })));
+    const colors = geo.getAttribute('color') ?? new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+    for (let i = 0; i < position.count; i++) {
+      const w = mask(position.getX(i), position.getY(i), position.getZ(i));
+      colors.setXYZ(i, 1 - 0.94 * w, 1 - 0.62 * w, 1 - 0.15 * w);
+    }
+    colors.needsUpdate = true;
+    geo.setAttribute('color', colors);
+    this.maskMaterial ??= MATERIALS.clay.clone();
+    this.maskMaterial.vertexColors = true;
+    this.body.material = this.maskMaterial;
+    this.tinted = geo;
+  }
+
   /** 屏幕上的网格是不是已经跟上了最新的参数（预览精度） */
   get settled() {
     return this.shownKey === this.wantKey && this.shownVoxel <= VOXEL.preview;
@@ -231,28 +255,11 @@ export class FusedModel {
       // 形状没变，只是现在要权重了（或者不要了）：直接照预览的精度再算一遍，不先换成粗的
       this.send(key, VOXEL.preview);
     } else {
-      const voxel = this.dragVoxel();
+      const voxel = this.quality.choose(performance.now());
       this.send(key, voxel);
-      if (voxel !== VOXEL.preview) this.timer = window.setTimeout(() => this.send(key, VOXEL.preview), SETTLE_MS);
+      if (voxel !== VOXEL.preview) this.timer = window.setTimeout(() => this.send(key, VOXEL.preview), this.quality.settleMs);
     }
     this.follow();
-  }
-
-  /** 拖动中这一张用哪档格子：照各档上一张算了多久，挑够快的最细的那档 */
-  private dragVoxel(): number {
-    let ms = this.previewMs;
-    let last: number = VOXEL.preview;
-    for (const voxel of DRAG_VOXELS) {
-      // 没量过的照细一档的估：用时大致和格子边长成反比（缝手、编译这些不跟着格子变，减不到平方那么多）
-      const known = voxel === VOXEL.preview ? this.previewMs : this.draftMs.get(voxel);
-      const guess = known ?? ms * (last / voxel);
-      // 什么都还没量过：先出一张粗的
-      if (!Number.isFinite(guess)) return VOXEL.draft;
-      if (guess <= DRAG_TARGET) return voxel;
-      ms = guess;
-      last = voxel;
-    }
-    return last;
   }
 
   private send(key: string, voxel: number) {
@@ -262,15 +269,14 @@ export class FusedModel {
     const parts = (turn && this.turnParts) || this.parts;
     const shape = this.shape;
     const serial = ++this.sent;
-    this.preview.run({ parts, voxel, blend: this.blend, skin: withSkin, labels: !withSkin }).then(
+    this.preview.run({ parts, voxel, blend: this.blend, skin: withSkin, labels: !withSkin, incremental: !withSkin }).then(
       ({ mesh, skin, labels }) => {
         // 等它算完，转法又变了：不要了（新的那张已经在算）
         if (turn !== (this.wantSkin ? this.turnWant : '')) return;
         if (skin && voxel === VOXEL.preview && !turn) {
           this.bind = { shape, mesh: { positions: mesh.positions.slice(), normals: mesh.normals.slice(), joints: skin.joints, weights: skin.weights } };
         }
-        if (voxel === VOXEL.preview) this.previewMs = mesh.info.ms;
-        else if (voxel > VOXEL.preview) this.draftMs.set(voxel, mesh.info.ms);
+        if (!withSkin) this.quality.record(voxel, mesh.info.ms);
         // 参数又变了：比屏幕上那张新的照样换上，再整块挪到现在的样子（一直在拖的时候参数一直在变，
         // 要求一模一样的话一张都换不上）；比屏幕上那张旧的、摆姿势时的就不要了。
         // 参数没变，但屏幕上已经是同一形状更细的一版：也不要（除非它带来了屏幕上那张没有的权重）
@@ -448,7 +454,7 @@ export class FusedModel {
     this.posing = matrices.slice();
     this.dropExact();
     const serial = this.poseSerial;
-    this.poseTimer = window.setTimeout(() => this.sendPosed(serial, VOXEL.preview), POSE_SETTLE_MS);
+    this.poseTimer = window.setTimeout(() => this.sendPosed(serial, VOXEL.preview), this.quality.poseSettleMs);
   }
 
   /**
@@ -470,7 +476,7 @@ export class FusedModel {
       () => {
         if (key === this.wantKey && want === this.turnWant && want !== this.turnShown) this.send(key, VOXEL.preview);
       },
-      matrices ? POSE_SETTLE_MS : 0,
+      matrices ? this.quality.poseSettleMs : 0,
     );
   }
 
@@ -491,9 +497,10 @@ export class FusedModel {
 
   private sendPosed(serial: number, voxel: number) {
     if (serial !== this.poseSerial || !this.posing) return;
-    this.poser.run({ parts: this.parts, voxel, blend: this.blend, pose: this.posing, bind: this.bindNow() }).then(
+    this.poser.run({ parts: this.parts, voxel, blend: this.blend, pose: this.posing, bind: this.bindNow(), incremental: true }).then(
       ({ mesh }) => {
         if (serial !== this.poseSerial || voxel >= this.exactVoxel) return;
+        this.quality.recordPose(voxel, mesh.info.ms);
         this.exact.geometry.dispose();
         this.exact.geometry = toGeometry(mesh);
         this.exactVoxel = voxel;
@@ -535,7 +542,7 @@ export class FusedModel {
   /** 屏幕上这张身体网格和它的蒙皮权重；权重还没算出来（或者网格还没跟上最新的参数）时是 null */
   skinSource(): SkinSource | null {
     if (!this.skin || this.shownKey !== this.wantKey) return null;
-    return { geometry: this.body.geometry, joints: this.skin.joints, weights: this.skin.weights, unit: this.scale, blend: WHITE_BLEND };
+    return { geometry: this.body.geometry, preview: this.body, joints: this.skin.joints, weights: this.skin.weights, unit: this.scale, blend: WHITE_BLEND };
   }
 
   /**
